@@ -1,0 +1,4 @@
+-r ../backend/requirements.txt
+scikit-learn>=1.5,<2
+matplotlib>=3.9,<4
+httpx>=0.27,<1

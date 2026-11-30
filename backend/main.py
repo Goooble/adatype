@@ -1,8 +1,187 @@
-from fastapi import FastAPI
+from collections import Counter
+import json
+from time import time_ns
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, HTTPException, Response
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+
+from phrases import PHRASES
+from simulator import profiles, simulate
+from store import database, history
+from typing_model import align, choose_phrase, correction, metrics, research_artifacts, summarize
 
 app = FastAPI(title="AdaType API")
+PROFILE = "/api/v1/profiles"
+Word = Annotated[str, StringConstraints(pattern=r"^[A-Za-z]{1,24}$")]
+
+
+class Event(BaseModel):
+    kind: Literal["down", "up", "edit", "boundary"]
+    key: str = Field(max_length=32)
+    ms: float = Field(ge=0, le=86_400_000, allow_inf_nan=False)
+    repeat: bool = False
+
+
+class Attempt(BaseModel):
+    id: UUID
+    phrase_id: int = Field(ge=0, lt=len(PHRASES))
+    raw: str = Field(max_length=240)
+    final: str = Field(max_length=240)
+    elapsed_ms: float = Field(ge=1, le=86_400_000, allow_inf_nan=False)
+    manual_corrections: int = Field(ge=0, le=100_000)
+    assisted: bool
+    timing_method: Literal["first_input"] | None = None
+    completion: Literal["automatic", "manual"] | None = None
+    finished_at_ms: int | None = Field(default=None, ge=0, le=8_640_000_000_000_000)
+    events: list[Event] = Field(default_factory=list, max_length=4000)
+
+    @model_validator(mode="after")
+    def ordered_events(self):
+        if any(a.ms > b.ms for a, b in zip(self.events, self.events[1:])):
+            raise ValueError("Event timestamps must be monotonic")
+        return self
+
+
+class CorrectionRequest(BaseModel):
+    word: Word
+    previous: Word | Literal[""] = ""
+
+
+class Feedback(BaseModel):
+    id: UUID
+    original: Word
+    replacement: Word
+    accepted: bool
+
+
+def require_profile(connection, profile_id):
+    if not connection.execute("SELECT 1 FROM profiles WHERE id = ?", (profile_id,)).fetchone():
+        raise HTTPException(404, "Profile not found")
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+def health():
     return {"status": "ok"}
+
+
+@app.post(PROFILE, status_code=201)
+def create_profile(demo: bool = False):
+    profile = str(uuid4())
+    with database() as connection:
+        connection.execute("INSERT INTO profiles VALUES (?)", (profile,))
+        if demo:
+            synthetic = profiles(42, 8)[-1]
+            samples = []
+            for index, target in enumerate(PHRASES[:4]):
+                trial = simulate(target, synthetic, index)
+                typed = trial["typed"]
+                samples.append((profile, str(uuid4()), json.dumps({
+                    "phrase_id": index,
+                    "assisted": False,
+                    "timing_method": "simulated",
+                    "metrics": metrics(target, typed, trial["elapsed_ms"], 0),
+                    "stats": summarize(target, typed, trial["events"]),
+                })))
+            connection.executemany("INSERT INTO attempts VALUES (?, ?, ?)", samples)
+    return {"id": profile}
+
+
+@app.delete(PROFILE + "/{profile}", status_code=204)
+def delete_profile(profile: UUID):
+    with database() as connection:
+        connection.execute("DELETE FROM profiles WHERE id = ?", (str(profile),))
+    return Response(status_code=204)
+
+
+@app.get(PROFILE + "/{profile}/exercise")
+def exercise(profile: UUID, strategy: Literal["fixed", "weak", "adaptive"] = "adaptive",
+             avoid: Annotated[str, StringConstraints(pattern=r"^[a-z]{0,26}$")] = "",
+             skip: int = -1):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        recommendation = choose_phrase(history(connection, str(profile)), strategy, avoid, (skip,), research_artifacts().get("difficulty"))
+    if recommendation is None:
+        raise HTTPException(422, "No practice prompt fits these key preferences")
+    index, phrase, reason = recommendation
+    return {"id": index, "text": phrase, "reason": reason}
+
+
+@app.post(PROFILE + "/{profile}/attempts")
+def submit_attempt(profile: UUID, attempt: Attempt):
+    profile_id = str(profile)
+    with database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        require_profile(connection, profile_id)
+        existing = connection.execute("SELECT payload FROM attempts WHERE profile_id = ? AND id = ?",
+                                      (profile_id, str(attempt.id))).fetchone()
+        if existing:
+            return json.loads(existing["payload"])["metrics"]
+        target = PHRASES[attempt.phrase_id]
+        events = [event.model_dump() for event in attempt.events]
+        result = metrics(target, attempt.final, attempt.elapsed_ms, attempt.manual_corrections)
+        learn_from_text = not any(event["kind"] == "boundary" and event["key"] in {"paste", "composition"}
+                                  for event in events)
+        payload = {
+            "phrase_id": attempt.phrase_id, "assisted": attempt.assisted,
+            "timing_method": attempt.timing_method,
+            "completion": attempt.completion,
+            "finished_at_ms": attempt.finished_at_ms if attempt.finished_at_ms is not None else time_ns() // 1_000_000,
+            "metrics": result, "stats": summarize(target if learn_from_text else "", attempt.raw if learn_from_text else "", events),
+        }
+        connection.execute("INSERT INTO attempts VALUES (?, ?, ?)",
+                           (profile_id, str(attempt.id), json.dumps(payload)))
+    return result
+
+
+@app.get(PROFILE + "/{profile}/progress")
+def progress(profile: UUID):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        rows = history(connection, str(profile), 200)
+    return [{"attempt_id": row["attempt_id"], "assisted": row["assisted"],
+             "timing_method": row.get("timing_method"), "completion": row.get("completion"),
+             "finished_at_ms": row.get("finished_at_ms"), **row["metrics"]} for row in reversed(rows)]
+
+
+@app.post(PROFILE + "/{profile}/correction")
+def suggest(profile: UUID, request: CorrectionRequest):
+    profile_id = str(profile)
+    learned = Counter()
+    with database() as connection:
+        require_profile(connection, profile_id)
+        for row in history(connection, profile_id):
+            for expected, observed, count in row["stats"]["edits"]:
+                learned[expected, observed] += count
+        for feedback in connection.execute(
+            "SELECT original, replacement, accepted FROM feedback WHERE profile_id = ? ORDER BY rowid DESC LIMIT 60",
+            (profile_id,),
+        ):
+            _, edits = align(feedback["replacement"], feedback["original"])
+            for expected, observed in edits:
+                if expected != observed:
+                    learned[expected, observed] += 1 if feedback["accepted"] else -1
+    artifacts = research_artifacts()
+    proposal = correction(request.word, request.previous, +learned,
+                          language=artifacts.get("language"), population=artifacts.get("edits"))
+    if proposal:
+        margin = artifacts.get("margin", .18)
+        if proposal["margin"] < margin:
+            return None
+        proposal["automatic"] = proposal["automatic"] and proposal["margin"] >= max(1.1, margin)
+    return proposal
+
+
+@app.put(PROFILE + "/{profile}/feedback", status_code=204)
+def feedback(profile: UUID, observation: Feedback):
+    with database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        require_profile(connection, str(profile))
+        connection.execute(
+            "INSERT INTO feedback VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(profile_id, id) DO UPDATE SET accepted = excluded.accepted",
+            (str(profile), str(observation.id), observation.original.lower(),
+             observation.replacement.lower(), int(observation.accepted)),
+        )
+    return Response(status_code=204)

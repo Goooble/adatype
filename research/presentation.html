@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdaType research demo</title>
+<style>
+  * { box-sizing: border-box; }
+  html { scroll-snap-type: y proximity; }
+  body { margin: 0; background: #f4f3ea; color: #20352b; font: 1.15rem/1.55 system-ui, sans-serif; }
+  nav { position: sticky; top: 0; padding: .8rem max(1.25rem, 6vw); background: #1e4937; color: white; z-index: 1; }
+  nav a { color: inherit; margin-right: 1rem; display: inline-block; }
+  section { scroll-snap-align: start; scroll-margin-top: 4rem; min-height: 88vh; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; padding: 3rem max(1.25rem, 8vw); border-bottom: 1px solid #b9c9bb; }
+  h1, h2 { font-weight: 750; line-height: 1.06; margin: 0 0 1rem; letter-spacing: -.035em; }
+  h1 { font-size: clamp(3.75rem, 11vw, 8rem); }
+  h2 { font-size: clamp(2rem, 6vw, 4rem); max-width: 24ch; }
+  p, ol { margin-top: 0; max-width: 62ch; }
+  .lead { font-size: clamp(1.3rem, 3vw, 2rem); max-width: 34ch; }
+  .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1.1rem; max-width: 68rem; }
+  .columns > p { padding: 1.2rem; background: #fffefa; border-radius: .6rem; }
+  table { width: min(100%, 47rem); border-collapse: collapse; margin-bottom: 1rem; }
+  td, th { text-align: left; padding: .45rem .55rem; border-bottom: 1px solid #b9c9bb; }
+  a { color: #174734; }
+  @media print { nav { display: none; } section { min-height: 0; height: 96vh; break-after: page; } }
+</style>
+</head>
+<body>
+<nav aria-label="Presentation sections">
+  <a href="#adatype">AdaType</a><a href="#flow">Practice</a><a href="#data">Data</a><a href="#results">Results</a><a href="#demo">Demo</a>
+</nav>
+<main>
+  <section id="adatype">
+    <h1>AdaType</h1>
+    <p class="lead">Typing practice that adapts to the keyboard habits and motor abilities of each user.</p>
+  </section>
+  <section id="flow">
+    <h2>Practice at your own pace</h2>
+    <div class="columns">
+      <p><strong>Calibrate</strong><br>Type untimed phrases to establish a personal baseline.</p>
+      <p><strong>Choose assistance</strong><br>Review or undo word suggestions and optionally ignore held-key repeats.</p>
+      <p><strong>Practice</strong><br>Get a new phrase based on recorded difficulty, recent exposure, and chosen letters to avoid.</p>
+    </div>
+  </section>
+  <section id="data">
+    <h2>Real timing, labeled errors, and held-out phrases</h2>
+    <div class="columns">
+      <p><strong>Aalto</strong><br>7,865 usable replay trials after validity and partition checks.</p>
+      <p><strong>Timing archives</strong><br>Tappy, neuroQWERTY, and Mendeley provide complementary timing records.</p>
+      <p><strong>Simulation</strong><br>Seeded profiles generate known errors. York phrases are reserved for evaluation.</p>
+    </div>
+  </section>
+  <section id="results">
+    <h2>Correction reduced errors in synthetic replay</h2>
+    <table>
+      <thead><tr><th scope="col">Mode</th><th scope="col">Synthetic character error rate</th></tr></thead>
+      <tbody>
+        <tr><td>Off</td><td>13.49%</td></tr><tr><td>Generic</td><td>9.78%</td></tr>
+        <tr><td>Personalized</td><td>9.60%</td></tr><tr><td>Personalized with repeat filtering</td><td>7.94%</td></tr>
+      </tbody>
+    </table>
+    <p>In 44 Aalto replay trials, both correction models finished at 1.00%. Sustained gains in everyday typing remain untested.</p>
+  </section>
+  <section id="demo">
+    <h2>Walk through AdaType</h2>
+    <ol>
+      <li>Start a guest practice attempt and review its scores.</li>
+      <li>Load the sample profile to view simulated history and get an adaptive recommendation.</li>
+      <li>Type a misspelling and a space. Apply a suggestion, then undo it.</li>
+      <li>Open free typing, then delete the sample profile from the settings panel.</li>
+    </ol>
+    <p><a href="REPORT.md">Evaluation report and sources</a></p>
+  </section>
+</main>
+</body>
+</html>
