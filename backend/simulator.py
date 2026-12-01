@@ -64,13 +64,14 @@ def simulate(target, profile, seed, alternative=False):
         delay = max(30, rng.gauss(profile.latency * (1.35 if difficult else 1), 28))
         clock += delay
         observations.append({"key": key, "previous": previous, "latency": delay,
-                             "error": expected != emitted})
+                             "error": expected != emitted, "hold": hold if emitted else None})
         if label != "none":
             injected.append({"index": index, "kind": label, "expected": expected, "observed": emitted})
         for offset, symbol in enumerate(emitted):
             start = clock + offset * min(45, delay / 2)
-            events.extend([{"kind": "down", "key": symbol, "ms": start, "repeat": label == "repeat" and offset > 0},
-                           {"kind": "up", "key": symbol, "ms": start + hold, "repeat": False}])
+            events.append({"kind": "down", "key": symbol, "ms": start, "repeat": label == "repeat" and offset > 0})
+            if label != "repeat" or offset == len(emitted) - 1:
+                events.append({"kind": "up", "key": symbol, "ms": start + hold, "repeat": False})
         output.append(emitted)
         index += len(expected)
         previous = expected[-1]

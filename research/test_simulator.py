@@ -27,3 +27,10 @@ class SimulatorTests(unittest.TestCase):
         train, test = profiles(42, 64), profiles(51, 24, offset=2000, stress=True)
         self.assertTrue({profile.id for profile in train}.isdisjoint({profile.id for profile in test}))
         self.assertLessEqual(max(profile.severity for profile in train), min(profile.severity for profile in test))
+
+    def test_held_key_repeat_events_keep_the_press_open(self):
+        profile = replace(profiles(3, 1)[0], difficult="a", severity=1, pattern="repeat")
+        trial = simulate("a", profile, 91)
+        self.assertEqual([event["kind"] for event in trial["events"]], ["down", "down", "up"])
+        self.assertFalse(trial["events"][0]["repeat"])
+        self.assertTrue(trial["events"][1]["repeat"])

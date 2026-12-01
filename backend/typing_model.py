@@ -32,6 +32,7 @@ def language_counts(phrases):
 
 
 DEMO_LANGUAGE = language_counts(PHRASES)
+COMMON_TRANSPOSITIONS = {"teh": "the", "adn": "and"}
 
 
 @lru_cache(maxsize=1)
@@ -210,7 +211,8 @@ def correction(word, previous="", learned=None, context=True, language=None, pop
         return None
     replacement = candidate.upper() if word.isupper() else candidate.capitalize() if word.istitle() else candidate
     return {"replacement": replacement, "margin": round(margin, 3),
-            "automatic": margin >= 1.1 and frequency(lower) < 2.5}
+            "automatic": (margin >= 1.1 and frequency(lower) < 2.5)
+            or (not word.isupper() and COMMON_TRANSPOSITIONS.get(lower) == candidate)}
 
 
 def choose_phrase(history, strategy, avoid="", skip=(), priors=None):

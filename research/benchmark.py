@@ -4,137 +4,25 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from difflib import SequenceMatcher
 import json
-from math import log1p
 from random import Random
 import re
-from statistics import mean, median
+from statistics import mean
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
-from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.metrics import average_precision_score, brier_score_loss, median_absolute_error
 
-from import_data import ROOT, normalize
+from difficulty import features, model_results, real_observations
+from import_data import ROOT
+from simulation_dataset import SPLITS, generate_trials, simulation_inputs
 from simulator import profiles, simulate
 from phrases import PHRASES
-from typing_model import POSITIONS, align, choose_phrase, correction, language_counts, metrics, summarize
+from typing_model import align, choose_phrase, correction, language_counts, metrics, summarize
 
 
 def load_rows(path):
     with path.open() as stream:
         return [json.loads(line) for line in stream]
-
-
-def calibration(exposures, errors, timing, key, previous):
-    pair = previous + key
-    return [log1p(exposures[key]), (errors[key] + .5) / (exposures[key] + 5),
-            log1p(exposures[pair]), (errors[pair] + .5) / (exposures[pair] + 5),
-            median(timing.get(pair, [180])) / 1000]
-
-
-def feature_vector(key, previous, exposures, errors, timing):
-    y, x = POSITIONS.get(key, (-1, -1))
-    py, px = POSITIONS.get(previous, (-1, -1))
-    return [y, x, py, px, abs(x - px), abs(y - py), *calibration(exposures, errors, timing, key, previous)]
-
-
-def features(trials):
-    result = []
-    history = defaultdict(lambda: (Counter(), Counter(), defaultdict(list)))
-    for identity, observations in trials:
-        counts, errors, timings = history[identity]
-        for item in observations:
-            key, previous = item["key"], item["previous"]
-            if key in POSITIONS:
-                result.append((feature_vector(key, previous, counts, errors, timings),
-                               int(item["error"]), item["latency"]))
-        # All features for this trial were calculated from completed earlier trials.
-        for item in observations:
-            key, pair = item["key"], item["previous"] + item["key"]
-            counts.update([key])
-            if len(pair) == 2:
-                counts.update([pair])
-                if item["latency"] is not None:
-                    timings[pair].append(item["latency"])
-            if item["error"]:
-                errors.update([key])
-                if len(pair) == 2:
-                    errors.update([pair])
-    return result
-
-
-def real_observations(row):
-    _, steps = align(row["target"], row["typed"])
-    eligible = {index for index, (wanted, typed) in enumerate(steps) if wanted == typed and len(typed) == 1}
-    observed = "".join(typed for _, typed in steps)
-    keys = [(key, press) for key, press, _ in row["events"] if key in POSITIONS]
-    key_positions = [index for index, key in enumerate(observed) if key in POSITIONS]
-    times = {}
-    if [key for key, _ in keys] == [observed[index] for index in key_positions]:
-        for i in range(1, len(keys)):
-            delta = keys[i][1] - keys[i - 1][1]
-            if 15 <= delta <= 3000:
-                times[key_positions[i]] = delta
-    previous, position = "", 0
-    for index, (wanted, typed) in enumerate(steps):
-        if wanted:
-            yield {"key": wanted[0], "previous": previous, "error": wanted != typed,
-                   "latency": times.get(position) if index in eligible else None}
-            previous = wanted[-1]
-        position += len(typed)
-
-
-def training_matrix(rows, output):
-    selected = [row for row in rows if row[output] is not None]
-    x = [row[0] for row in selected]
-    y = [row[output] for row in selected]
-    return x, y
-
-
-def model_results(data, destination):
-    summary = {}
-    for description, output, models in [
-        ("error", 1, {"linear": LogisticRegression(max_iter=500),
-                      "boosted": HistGradientBoostingClassifier(max_iter=60, random_state=42)}),
-        ("latency", 2, {"linear": Ridge(),
-                        "boosted": HistGradientBoostingRegressor(max_iter=60, random_state=42)}),
-    ]:
-        train_x, train_y = training_matrix(data["train"], output)
-        val_x, val_y = training_matrix(data["validation"], output)
-        test_x, test_y = training_matrix(data["test"], output)
-        if not (train_y and val_y and test_y) or (output == 1 and len(set(train_y)) < 2):
-            continue
-
-        def score(actual, estimate):
-            if output == 1:
-                return {"average_precision": float(average_precision_score(actual, estimate)),
-                        "brier": float(brier_score_loss(actual, estimate))}
-            return {"median_absolute_error_ms": float(median_absolute_error(actual, estimate))}
-
-        def predict(name, points):
-            if name == "pooled":
-                return [row[-2] if output == 1 else 1000 * row[-1] for row in points]
-            model = models[name]
-            return model.predict_proba(points)[:, 1] if output == 1 else model.predict(points)
-
-        for model in models.values():
-            model.fit(train_x, train_y)
-        names = ["pooled", *models]
-        validation = {name: score(val_y, predict(name, val_x)) for name in names}
-        metric = "brier" if output == 1 else "median_absolute_error_ms"
-        winner = min(names, key=lambda name: round(validation[name][metric], 6))
-        summary[description] = {"selected": winner, "validation": validation,
-                                "test": {name: score(test_y, predict(name, test_x)) for name in names},
-                                "test_observations": len(test_y)}
-        if destination is not None:
-            neutral = [feature_vector(key, previous, Counter(), Counter(), {})
-                       for previous in POSITIONS for key in POSITIONS]
-            destination[description] = {a + b: round(float(value), 5)
-                                        for (a, b), value in zip(((a, b) for a in POSITIONS for b in POSITIONS),
-                                                                 predict(winner, neutral))}
-    return summary
 
 
 def update_edits(counter, target, observed):
@@ -293,38 +181,23 @@ def main():
     args = parser.parse_args()
     output_dir = ROOT / "processed"
     output_dir.mkdir(parents=True, exist_ok=True)
-    york = ROOT / "raw" / "phrases2.txt"
-    york_phrases = [normalize(line) for line in york.read_text().splitlines() if line.strip()] if york.exists() else []
-    selection = PHRASES[:12], PHRASES[12:17], tuple(york_phrases[:30]) or PHRASES[17:]
-    assert not any(set(a) & set(b) for i, a in enumerate(selection) for b in selection[i+1:])
-    timing_file = output_dir / "timing-audit.json"
-    timing = json.loads(timing_file.read_text()) if timing_file.exists() else {}
-    tappy = timing.get("tappy", {}).get("distributions", {})
-    hold = tappy.get("hold_ms", {}).get("median", 90)
-    latency = tappy.get("latency_ms", {}).get("median", 185)
-
-    generated, synthetic_data, test_profiles = {}, {}, []
-    for split_index, split in enumerate(("train", "validation", "test")):
-        count = (16, 8, 8)[split_index] if args.quick else (64, 16, 24)[split_index]
-        population = profiles(301 + split_index, count, offset=1000 * split_index,
-                              hold=hold, latency=latency, stress=split == "test")
-        if split == "test":
-            test_profiles = population
-        available = selection[split_index]
-        generated[split] = [(profile.id, simulate(available[(index + profile.id) % len(available)], profile,
-                                                   10000 * profile.id + index, alternative=split == "test"))
-                            for profile in population for index in range(8)]
-        rows = features((identity, row["observations"]) for identity, row in generated[split])
-        synthetic_data[split] = rows
+    counts = (16, 8, 8) if args.quick else (64, 16, 24)
+    selection, groups, timing, hold, latency = simulation_inputs(counts)
+    generated = {split: list(generate_trials(split, selection[split], groups[split], 8)) for split in SPLITS}
+    test_profiles = groups["test"]
+    synthetic_data = {
+        split: features((identity, row["observations"]) for identity, row in generated[split])
+        for split in SPLITS
+    }
     priors = {}
     population = Counter()
-    training_prompts = set(selection[0])
+    training_prompts = set(selection["train"])
     for _, row in generated["train"]:
         update_edits(population, row["target"], row["typed"])
     result = {"seed": 42, "mode": "quick" if args.quick else "full",
               "synthetic_difficulty": model_results(synthetic_data, priors),
               "adaptive_replay": practice_suite(test_profiles),
-              "timing_sensitivity": timing_sensitivity(timing, test_profiles, selection[2], hold, latency)}
+              "timing_sensitivity": timing_sensitivity(timing, test_profiles, selection["test"], hold, latency)}
 
     real_path = output_dir / "aalto.jsonl"
     if real_path.exists():

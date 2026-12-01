@@ -40,6 +40,7 @@ class ModelTests(unittest.TestCase):
     def test_correction_preserves_known_word(self):
         self.assertIsNone(correction("letter", "the"))
         self.assertEqual(correction("teh", "over")["replacement"], "the")
+        self.assertTrue(correction("teh", "over")["automatic"])
 
 
 class ProfileTests(unittest.TestCase):

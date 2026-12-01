@@ -162,14 +162,22 @@ def suggest(profile: UUID, request: CorrectionRequest):
             for expected, observed in edits:
                 if expected != observed:
                     learned[expected, observed] += 1 if feedback["accepted"] else -1
+    return correction_proposal(request, +learned)
+
+
+@app.post(PROFILE + "/correction")
+def suggest_for_guest(request: CorrectionRequest):
+    return correction_proposal(request)
+
+
+def correction_proposal(request: CorrectionRequest, learned=None):
     artifacts = research_artifacts()
-    proposal = correction(request.word, request.previous, +learned,
+    proposal = correction(request.word, request.previous, learned,
                           language=artifacts.get("language"), population=artifacts.get("edits"))
     if proposal:
         margin = artifacts.get("margin", .18)
         if proposal["margin"] < margin:
             return None
-        proposal["automatic"] = proposal["automatic"] and proposal["margin"] >= max(1.1, margin)
     return proposal
 
 
