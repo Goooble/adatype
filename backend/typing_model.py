@@ -59,7 +59,7 @@ def edit_cost(expected, observed):
     return .85 if observed in NEAR.get(expected, ()) else 1.25
 
 
-def align(expected, observed, cost=lambda a, b: int(a != b)):
+def align(expected, observed, cost=lambda a, b: int(a != b), *, prefix=False):
     """Return the best adjacent-transposition alignment and its total cost."""
     width = len(observed) + 1
     scores = [[0.0] * width for _ in range(len(expected) + 1)]
@@ -84,6 +84,8 @@ def align(expected, observed, cost=lambda a, b: int(a != b)):
             steps[i][j] = (a, b)
             scores[i][j] = score((a, b))
     i, j = len(expected), len(observed)
+    if prefix:
+        i = min(range(i + 1), key=lambda end: (scores[end][j], abs(end - j), -end))
     total = scores[i][j]
     edits = []
     while i or j:

@@ -22,7 +22,7 @@ npm ci
 npm run dev
 ```
 
-Open [the app](http://localhost:5173) or [the API docs](http://localhost:8000/docs). Set `ADATYPE_API_URL` when starting Vite if the API uses a different port. A fresh checkout runs with original practice prompts and built-in defaults. Restart the API after generating new research priors to use them in practice.
+Open the app or the API docs. Set `ADATYPE_API_URL` when starting Vite if the API uses a different port. A fresh checkout runs with original practice prompts and built-in defaults. The API reads the legacy `data/processed/runtime-priors.json` when available. Restart the API after regenerating that file. The motor-first artifacts are for offline research. [App](http://localhost:5173) · [API docs](http://localhost:8000/docs)
 
 Practice timing starts on your first text entry. Press **Enter** in the practice field to finish whenever you are ready. AdaType scores the submitted text. Word correction checks completed words after a space. Paused time is excluded from WPM. Pasted attempts show accuracy only and are excluded from practice history.
 
@@ -92,6 +92,74 @@ backend/.venv/bin/python research/motor_correction.py
 ```
 
 The scripts write empirical timing blocks, 16,000 simulated trials, model artifacts, and evaluations under `data/processed/motor_first/`. Archive and participant-level files stay local. Run the original Aalto import and retain the original runtime priors to reproduce the secondary benchmark and legacy correction comparator described in the [report](research/REPORT.md#motor-first-simulator-and-models).
+
+### Verify the frozen motor-first run
+
+Run the audit after generating the artifacts and retaining the original priors and Aalto import. It reads the local files without regenerating them. [Audit results](research/REPORT.md#independent-motor-first-verification)
+
+```sh
+python3 research/acquire.py --verify-only mendeley neuroqwerty tappy aalto
+PYTHONPATH=backend OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  backend/.venv/bin/python research/verify_motor_first.py
+```
+
+To exercise repeat suppression through the browser's keyboard and editing pipeline, start Vite and a disposable Chrome instance in separate terminals. The script uses an isolated local tab and prints each verified input result.
+
+```sh
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5191 --strictPort
+google-chrome --headless --no-first-run --remote-debugging-port=9291 \
+  --user-data-dir="$(mktemp -d)" about:blank
+node research/verify_repeat.mjs
+```
+
+## Week 5 correction experiment
+
+Run from the repository root with the frozen motor-first files in place. The checksum lock covers the Week 4 simulator source, datasets, evaluation artifacts, and historical comparators. The local snapshot of this run is under `data/processed/frozen/week-4-motor-first/`. Week 5 writes aggregate results only to `data/processed/week5/`.
+
+```sh
+sha256sum --check research/motor-first-frozen.sha256
+export PYTHONPATH="$PWD/backend"
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+backend/.venv/bin/python research/week5_correction.py diagnose
+backend/.venv/bin/python research/week5_correction.py select --verify-scores
+backend/.venv/bin/python research/week5_correction.py test --verify-scores
+sha256sum --check research/motor-first-frozen.sha256
+```
+
+`diagnose` and `select` read validation. `test` uses the saved validation selection and records its hash. With `--verify-scores`, the independent edit scorer checks the counts for each distinct proposed output. See the results and the deployment decision in the [Week 5 report](research/REPORT.md#week-5-personalized-autocorrection).
+
+## Week 6 adaptive practice
+
+Practice profiles learn from saved attempts. The first three eligible attempts calibrate the selector. **Fixed practice** follows the prompt order, **Practice difficult keys** favors letters with higher estimated error rates, and **Adaptive practice** also uses key transitions, typing pace, editing burden, and recent practice. Estimates use recent key gaps and are guidance for exercise choice. Press Enter whenever you are ready to finish.
+
+Reproduce the pooled statistics and selection comparison from the frozen motor-first trials. The commands work from the repository root and write aggregate reports under `data/processed/week6/`.
+
+```sh
+sha256sum --check research/motor-first-frozen.sha256
+export PYTHONPATH="$PWD/backend"
+backend/.venv/bin/python research/week6_practice.py fit
+cmp data/processed/week6/priors.json backend/practice-priors.json
+backend/.venv/bin/python research/week6_practice.py validation
+backend/.venv/bin/python research/week6_practice.py test
+backend/.venv/bin/python -m unittest discover -s backend/tests -v
+```
+
+The training split supplies pooled statistics. Validation checks the policy before the held-out replay. The replay measures exercise selection and immediate difficulty. [Week 6 methods and results](research/REPORT.md#week-6-adaptive-practice)
+
+### Week 6 follow-up
+
+Run from the repository root with the frozen files and research dependencies in place. The follow-up reads the existing timing bank and writes separate aggregate results, including the controlled capitalization benchmark, under `data/processed/week6_followup/`.
+
+```sh
+sha256sum --check research/motor-first-frozen.sha256 research/week6-frozen.sha256
+export PYTHONPATH="$PWD/backend"
+export OPENBLAS_NUM_THREADS=2
+backend/.venv/bin/python research/week6_followup.py development
+backend/.venv/bin/python research/week6_followup.py evaluation
+sha256sum --check research/motor-first-frozen.sha256 research/week6-frozen.sha256
+```
+
+The development and evaluation scenarios use distinct donors, prompts, and seeds. The length-only baseline is part of the research runner. [Follow-up results](research/REPORT.md#week-6-follow-up) · [Simulator assumptions](research/SIMULATOR_ASSUMPTIONS.md)
 
 ## Verification
 

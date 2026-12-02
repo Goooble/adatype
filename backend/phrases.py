@@ -25,3 +25,13 @@ PHRASES = (
     "soft rain fell on the empty basketball court",
     "our neighbor grows mint beside the front steps",
 )
+
+# Append-only IDs for the live trainer. The research banks retain their original prompts.
+PRACTICE_PHRASES = PHRASES + (
+    "a red kite flew",
+    "three bells rang",
+    "turn the brass key",
+    "Mira drew a map",
+    "Nora shut the gate",
+    "the bell woke Leo",
+)

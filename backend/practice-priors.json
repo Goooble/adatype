@@ -1,0 +1,11 @@
+{
+  "error_rates": {
+    "letter": 0.005417,
+    "modifier": 0.001785,
+    "transition": 0.004665
+  },
+  "pace": 316.4,
+  "repair_rate": 0.01207,
+  "repeat_rate": 0.002223,
+  "variation": 0.584831
+}

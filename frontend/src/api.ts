@@ -1,4 +1,4 @@
-export type Exercise = { id: number; text: string; reason: string };
+export type Exercise = { id: number; text: string; reason: string; estimated_seconds?: number | null };
 export type Metrics = { cer: number; effective_wpm: number; manual_corrections: number };
 export type Completion = 'automatic' | 'manual';
 export type Progress = Metrics & {

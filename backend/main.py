@@ -7,10 +7,11 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from phrases import PHRASES
+from phrases import PRACTICE_PHRASES
+from practice import practice_stats, recommend
 from simulator import profiles, simulate
 from store import database, history
-from typing_model import align, choose_phrase, correction, metrics, research_artifacts, summarize
+from typing_model import align, correction, metrics, research_artifacts, summarize
 
 app = FastAPI(title="AdaType API")
 PROFILE = "/api/v1/profiles"
@@ -26,11 +27,12 @@ class Event(BaseModel):
 
 class Attempt(BaseModel):
     id: UUID
-    phrase_id: int = Field(ge=0, lt=len(PHRASES))
+    phrase_id: int = Field(ge=0, lt=len(PRACTICE_PHRASES))
     raw: str = Field(max_length=240)
     final: str = Field(max_length=240)
     elapsed_ms: float = Field(ge=1, le=86_400_000, allow_inf_nan=False)
     manual_corrections: int = Field(ge=0, le=100_000)
+    assistance_actions: int = Field(default=0, ge=0, le=100_000)
     assisted: bool
     timing_method: Literal["first_input"] | None = None
     completion: Literal["automatic", "manual"] | None = None
@@ -74,7 +76,7 @@ def create_profile(demo: bool = False):
         if demo:
             synthetic = profiles(42, 8)[-1]
             samples = []
-            for index, target in enumerate(PHRASES[:4]):
+            for index, target in enumerate(PRACTICE_PHRASES[:4]):
                 trial = simulate(target, synthetic, index)
                 typed = trial["typed"]
                 samples.append((profile, str(uuid4()), json.dumps({
@@ -83,6 +85,7 @@ def create_profile(demo: bool = False):
                     "timing_method": "simulated",
                     "metrics": metrics(target, typed, trial["elapsed_ms"], 0),
                     "stats": summarize(target, typed, trial["events"]),
+                    "practice": practice_stats(target, typed, trial["events"], 0),
                 })))
             connection.executemany("INSERT INTO attempts VALUES (?, ?, ?)", samples)
     return {"id": profile}
@@ -101,11 +104,10 @@ def exercise(profile: UUID, strategy: Literal["fixed", "weak", "adaptive"] = "ad
              skip: int = -1):
     with database() as connection:
         require_profile(connection, str(profile))
-        recommendation = choose_phrase(history(connection, str(profile)), strategy, avoid, (skip,), research_artifacts().get("difficulty"))
+        recommendation = recommend(history(connection, str(profile)), strategy, avoid, skip)
     if recommendation is None:
         raise HTTPException(422, "No practice prompt fits these key preferences")
-    index, phrase, reason = recommendation
-    return {"id": index, "text": phrase, "reason": reason}
+    return recommendation
 
 
 @app.post(PROFILE + "/{profile}/attempts")
@@ -118,7 +120,7 @@ def submit_attempt(profile: UUID, attempt: Attempt):
                                       (profile_id, str(attempt.id))).fetchone()
         if existing:
             return json.loads(existing["payload"])["metrics"]
-        target = PHRASES[attempt.phrase_id]
+        target = PRACTICE_PHRASES[attempt.phrase_id]
         events = [event.model_dump() for event in attempt.events]
         result = metrics(target, attempt.final, attempt.elapsed_ms, attempt.manual_corrections)
         learn_from_text = not any(event["kind"] == "boundary" and event["key"] in {"paste", "composition"}
@@ -129,6 +131,8 @@ def submit_attempt(profile: UUID, attempt: Attempt):
             "completion": attempt.completion,
             "finished_at_ms": attempt.finished_at_ms if attempt.finished_at_ms is not None else time_ns() // 1_000_000,
             "metrics": result, "stats": summarize(target if learn_from_text else "", attempt.raw if learn_from_text else "", events),
+            "practice": practice_stats(target, attempt.raw, events, attempt.manual_corrections,
+                                       attempt.assistance_actions),
         }
         connection.execute("INSERT INTO attempts VALUES (?, ?, ?)",
                            (profile_id, str(attempt.id), json.dumps(payload)))

@@ -17,6 +17,7 @@ type SavedAttempt = {
   final: string;
   elapsed_ms: number;
   manual_corrections: number;
+  assistance_actions: number;
   assisted: boolean;
   timing_method: 'first_input';
   completion: Completion;
@@ -78,6 +79,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const operation = useRef(0);
   const corrections = useRef(0);
+  const assistanceActions = useRef(0);
   const events = useRef<KeyEvent[]>([]);
   const edits = useRef<Edit[]>([]);
   const pending = useRef<WordSpan[]>([]);
@@ -141,6 +143,7 @@ function App() {
     edits.current = [];
     assisted.current = false;
     corrections.current = 0;
+    assistanceActions.current = 0;
     setStarted(false);
     setPaused(false);
     setResult(undefined);
@@ -292,6 +295,7 @@ function App() {
   function apply(edit: Edit) {
     if (!replaceWord(edit.position, edit.word, edit.replacement)) return;
     edits.current.push(edit);
+    assistanceActions.current++;
     assisted.current = true;
     setCandidate(undefined);
     setUndo(edit);
@@ -426,6 +430,7 @@ function App() {
     const payload: SavedAttempt = {
       id: attempt.current, phrase_id: exercise.id, raw, final: output, elapsed_ms: duration,
       manual_corrections: corrections.current, assisted: assisted.current,
+      assistance_actions: assistanceActions.current,
       timing_method: 'first_input', completion, finished_at_ms: finishedAt, events: [...events.current],
     };
     setSavedAttempt(payload);
@@ -520,6 +525,7 @@ function App() {
           ) : <>
             {isPractice && <div className="prompt">
               <p className="muted">{exercise.reason}</p>
+              {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
               <p id="prompt-text">{exercise.text}</p>
               {exercise.reason === 'Calibration' && <p className="muted">Type at your usual pace. Calibration gives you a baseline for speed and accuracy.</p>}
             </div>}
@@ -590,7 +596,7 @@ function App() {
             <option value="adaptive">Adaptive practice</option><option value="fixed">Fixed practice</option>
             <option value="weak">Practice difficult keys</option>
           </select>
-          <p id="strategy-help" className="muted setting-help">Adaptive uses your history to balance difficulty. Fixed follows the prompt order. Difficult keys emphasizes letters you’ve struggled with.</p>
+          <p id="strategy-help" className="muted setting-help">Adaptive balances difficult letters and transitions with your recent pace. Fixed follows the prompt order. Difficult keys focuses on letter errors.</p>
           <label htmlFor="avoid">Letters to avoid</label>
           <input id="avoid" aria-describedby="avoid-help" value={avoid} onChange={event => setAvoid([...new Set(event.target.value.toLowerCase().replace(/[^a-z]/g, ''))].join(''))} />
           <p id="avoid-help" className="muted setting-help">Exclude these letters from future prompts.</p>

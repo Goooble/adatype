@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from main import app
 from phrases import PHRASES
-from store import database
+from store import database, history
 from typing_model import align, choose_phrase, correction, metrics, summarize
 
 
@@ -98,6 +98,25 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(self.client.post(self.profile + "/attempts", json=payload).status_code, 200)
         rows = self.client.get(self.profile + "/progress").json()
         self.assertEqual([row["timing_method"] for row in rows], [None, "first_input"])
+
+    def test_adaptive_practice_learns_from_assisted_attempts_and_returns_estimate(self):
+        target = PHRASES[0]
+        events = [{"kind": "down", "key": key, "ms": 500 * i}
+                  for i, key in enumerate("a rob")]
+        events.append({"kind": "down", "key": "b", "ms": 2400, "repeat": True})
+        for _ in range(3):
+            saved = self.client.post(self.profile + "/attempts", json=self.attempt(
+                raw=target.replace("robin", "robim"), assisted=True, assistance_actions=1, events=events,
+            ))
+            self.assertEqual(saved.json()["cer"], 0)
+        exercise = self.client.get(self.profile + "/exercise").json()
+        self.assertTrue(exercise["reason"].startswith("Adaptive practice"))
+        self.assertEqual(exercise["estimated_seconds"], (len(exercise["text"]) - 1) * .5)
+        with database() as connection:
+            saved = history(connection, self.profile.split("/")[-1])[0]
+        self.assertEqual(saved["practice"]["errors"]["n"], 1)
+        self.assertEqual(saved["practice"]["repeat_keys"]["b"], [1, 1])
+        self.assertEqual(saved["practice"]["assistance_actions"], 1)
 
     def test_progress_includes_identity_and_completion_for_deduplication(self):
         payload = self.attempt(raw="a robim landed near the garden gate",
