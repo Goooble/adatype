@@ -161,6 +161,19 @@ sha256sum --check research/motor-first-frozen.sha256 research/week6-frozen.sha25
 
 The development and evaluation scenarios use distinct donors, prompts, and seeds. The length-only baseline is part of the research runner. [Follow-up results](research/REPORT.md#week-6-follow-up) · [Simulator assumptions](research/SIMULATOR_ASSUMPTIONS.md)
 
+## Weeks 7–8 evaluation and demo
+
+Run the benchmark from a checkout with the research dependencies installed. Use `--processed-dir` to point to the frozen local artifacts from another worktree. Results write to `data/processed/week78/` unless you set `--output-dir`.
+
+```sh
+export PYTHONPATH="$PWD/backend"
+export OPENBLAS_NUM_THREADS=2
+backend/.venv/bin/python research/week78_evaluation.py development
+backend/.venv/bin/python research/week78_evaluation.py evaluation
+```
+
+Open [the project presentation](research/presentation.html) for the results and demo sequence. The supervised pilot runs at `/?pilot=ab` or `/?pilot=ba` on the local app. Follow [the pilot protocol](research/PILOT.md#weeks-78-supervised-session) before any volunteer session. [Final research results](research/REPORT.md#week-7-experimental-evaluation-and-week-8-ablation)
+
 ## Verification
 
 ```sh

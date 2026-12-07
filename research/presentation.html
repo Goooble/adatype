@@ -19,6 +19,7 @@
   .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1.1rem; max-width: 68rem; }
   .columns > p { padding: 1.2rem; background: #fffefa; border-radius: .6rem; }
   table { width: min(100%, 47rem); border-collapse: collapse; margin-bottom: 1rem; }
+  caption { text-align: left; margin-bottom: .35rem; }
   td, th { text-align: left; padding: .45rem .55rem; border-bottom: 1px solid #b9c9bb; }
   a { color: #174734; }
   @media print { nav { display: none; } section { min-height: 0; height: 96vh; break-after: page; } }
@@ -26,12 +27,12 @@
 </head>
 <body>
 <nav aria-label="Presentation sections">
-  <a href="#adatype">AdaType</a><a href="#flow">Practice</a><a href="#data">Data</a><a href="#results">Results</a><a href="#demo">Demo</a>
+  <a href="#adatype">AdaType</a><a href="#flow">Practice</a><a href="#data">Data</a><a href="#results">Correction</a><a href="#ablation">Practice results</a><a href="#demo">Demo</a>
 </nav>
 <main>
   <section id="adatype">
     <h1>AdaType</h1>
-    <p class="lead">Typing practice that adapts to the keyboard habits and motor abilities of each user.</p>
+    <p class="lead">An accessibility-oriented typing practice prototype and its experimental evaluation.</p>
   </section>
   <section id="flow">
     <h2>Practice at your own pace</h2>
@@ -42,33 +43,52 @@
     </div>
   </section>
   <section id="data">
-    <h2>Real timing, labeled errors, and held-out phrases</h2>
-    <div class="columns">
-      <p><strong>Aalto</strong><br>7,865 usable replay trials after validity and partition checks.</p>
-      <p><strong>Timing archives</strong><br>Tappy, neuroQWERTY, and Mendeley provide complementary timing records.</p>
-      <p><strong>Simulation</strong><br>Seeded profiles generate known errors. York phrases are reserved for evaluation.</p>
-    </div>
+    <h2>Recorded timing and simulated errors</h2>
+    <p>Mendeley donor timing gives the simulator key holds and gaps. The generator injects specified errors and repairs under a fixed behavior profile.</p>
+    <p>The held-out run used 70 donor scenarios and 560 matched probes. Probe attempts stayed outside practice history.</p>
+    <p><a href="SIMULATOR_ASSUMPTIONS.md">Simulator assumptions</a></p>
   </section>
   <section id="results">
-    <h2>Correction reduced errors in synthetic replay</h2>
+    <h2>Personalization added little beyond pooled correction</h2>
     <table>
-      <thead><tr><th scope="col">Mode</th><th scope="col">Synthetic character error rate</th></tr></thead>
+      <caption>Held-out synthetic probes with repeat filtering off</caption>
+      <thead><tr><th scope="col">Correction</th><th scope="col">Final character error</th><th scope="col">Precision</th></tr></thead>
       <tbody>
-        <tr><td>Off</td><td>13.49%</td></tr><tr><td>Generic</td><td>9.78%</td></tr>
-        <tr><td>Personalized</td><td>9.60%</td></tr><tr><td>Personalized with repeat filtering</td><td>7.94%</td></tr>
+        <tr><th scope="row">Off</th><td>1.958%</td><td>—</td></tr>
+        <tr><th scope="row">Dictionary</th><td>2.244%</td><td>40.3%</td></tr>
+        <tr><th scope="row">Geometry only</th><td>1.735%</td><td>87.4%</td></tr>
+        <tr><th scope="row">Pooled legacy</th><td>1.693%</td><td>88.1%</td></tr>
+        <tr><th scope="row">Personalized legacy</th><td>1.689%</td><td>89.0%</td></tr>
       </tbody>
     </table>
-    <p>In 44 Aalto replay trials, both correction models finished at 1.00%. Sustained gains in everyday typing remain untested.</p>
+    <p>After a median of 116 prior words, the personalized difference was −0.004 percentage points. The 95% interval ranged from −0.017 to +0.008.</p>
+    <p><a href="REPORT.md#week-7-experimental-evaluation-and-week-8-ablation">Correction results and methods</a></p>
+  </section>
+  <section id="ablation">
+    <h2>Pace control shortened exercises</h2>
+    <table>
+      <caption>Mean observed seconds per selected prompt, 700 selections per policy</caption>
+      <thead><tr><th scope="col">Selection policy</th><th scope="col">Seconds</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Fixed</th><td>12.82</td></tr>
+        <tr><th scope="row">Length-only</th><td>9.57</td></tr>
+        <tr><th scope="row">Full adaptive</th><td>10.29</td></tr>
+        <tr><th scope="row">Adaptive without pace</th><td>13.53</td></tr>
+      </tbody>
+    </table>
+    <p>Length-only picked shorter prompts. Full adaptive used less time per character and fewer manual actions per 100 characters in this replay.</p>
+    <p><a href="REPORT.md#what-drives-the-exercise-ranking">Policy ablation and trade-offs</a></p>
   </section>
   <section id="demo">
-    <h2>Walk through AdaType</h2>
+    <h2>Walk through the application</h2>
     <ol>
-      <li>Start a guest practice attempt and review its scores.</li>
-      <li>Load the sample profile to view simulated history and get an adaptive recommendation.</li>
-      <li>Type a misspelling and a space. Apply a suggestion, then undo it.</li>
-      <li>Open free typing, then delete the sample profile from the settings panel.</li>
+      <li>Finish a guest practice phrase with Enter and review the score.</li>
+      <li>Load the sample profile and choose an adaptive phrase.</li>
+      <li>In free typing, type <strong>teh</strong> and a space with suggestions enabled. Apply and undo the change.</li>
+      <li>Open the supervised pilot to show its consent confirmation, fixed conditions, and scores-only export.</li>
     </ol>
-    <p><a href="REPORT.md">Evaluation report and sources</a></p>
+    <p>The app has a pilot workflow ready for supervised sessions. Volunteer data and evidence of sustained human learning are still pending.</p>
+    <p><a href="../README.md#run-locally">Launch instructions</a> · <a href="PILOT.md#weeks-78-supervised-session">Pilot protocol</a></p>
   </section>
 </main>
 </body>

@@ -6,6 +6,8 @@ import type { Completion, Exercise, KeyEvent, Metrics, Progress, Proposal } from
 import { clearScores, historyCsv, mergeHistory, readScores, rememberScore } from './history';
 import type { HistoryEntry } from './history';
 import { localMetrics } from './practice';
+import { pilotCode, pilotCsv, pilotPlan } from './pilot';
+import type { PilotOrder, PilotScore } from './pilot';
 import './styles.css';
 
 type Mode = 'practice' | 'editor' | 'progress';
@@ -54,18 +56,23 @@ function Score({ metrics, timed = true }: { metrics: Metrics; timed?: boolean })
   </dl>;
 }
 
-function App() {
-  const [profile, setProfile] = useState(() => localStorage.getItem(profileKey) || '');
-  const [demoProfile, setDemoProfile] = useState(() => localStorage.getItem(demoKey) === 'on');
-  const [recording, setRecording] = useState(() => localStorage.getItem(recordingKey) !== 'off');
-  const [guestRecording, setGuestRecording] = useState(() => localStorage.getItem(guestRecordingKey) !== 'off');
+function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
+  const [plan] = useState(() => pilot ? pilotPlan(pilot.order) : []);
+  const [pilotIndex, setPilotIndex] = useState(0);
+  const [pilotScores, setPilotScores] = useState<PilotScore[]>([]);
+  const [pilotDone, setPilotDone] = useState(false);
+  const correctionUnavailable = useRef(false);
+  const [profile, setProfile] = useState(() => pilot ? '' : localStorage.getItem(profileKey) || '');
+  const [demoProfile, setDemoProfile] = useState(() => !pilot && localStorage.getItem(demoKey) === 'on');
+  const [recording, setRecording] = useState(() => !pilot && localStorage.getItem(recordingKey) !== 'off');
+  const [guestRecording, setGuestRecording] = useState(() => !pilot && localStorage.getItem(guestRecordingKey) !== 'off');
   const [mode, setMode] = useState<Mode>('practice');
-  const [exercise, setExercise] = useState(starter[0]);
+  const [exercise, setExercise] = useState<Exercise>(plan[0] ?? starter[0]);
   const [text, setText] = useState('');
   const [liveElapsed, setLiveElapsed] = useState(0);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [assistance, setAssistance] = useState<Assistance>(() => localStorage.getItem(profileKey) ? 'suggest' : 'off');
+  const [assistance, setAssistance] = useState<Assistance>(() => !pilot && localStorage.getItem(profileKey) ? 'suggest' : 'off');
   const [suppress, setSuppress] = useState(false);
   const [strategy, setStrategy] = useState('adaptive');
   const [avoid, setAvoid] = useState('');
@@ -143,6 +150,7 @@ function App() {
     edits.current = [];
     assisted.current = false;
     corrections.current = 0;
+    correctionUnavailable.current = false;
     assistanceActions.current = 0;
     setStarted(false);
     setPaused(false);
@@ -348,7 +356,10 @@ function App() {
       if (assistance === 'automatic' && proposal.automatic) apply(edit);
       else if (!current.current.slice(end).trim()) setCandidate(edit);
     }).catch(() => {
-      if (epoch === inputEpoch.current) setStatus('Suggestions are unavailable. Your text is still here.');
+      if (epoch === inputEpoch.current) {
+        correctionUnavailable.current = true;
+        setStatus('Suggestions are unavailable. Your text is still here.');
+      }
     }).finally(() => {
       pending.current = pending.current.filter(item => item.id !== id);
     });
@@ -406,6 +417,15 @@ function App() {
     const metrics = localMetrics(exercise.text, output, duration, corrections.current);
     setResult(metrics);
     if (restoreFocus) requestAnimationFrame(() => nextButton.current?.focus());
+    if (pilot) {
+      const score: PilotScore = usedPaste.current
+        ? { exercise: plan[pilotIndex], outcome: 'pasted', correctionUnavailable: correctionUnavailable.current }
+        : { exercise: plan[pilotIndex], outcome: 'scored', elapsed: duration, metrics,
+            correctionUnavailable: correctionUnavailable.current };
+      setPilotScores(previous => [...previous, score]);
+      setStatus(usedPaste.current ? 'Pasted text is excluded from pilot scoring.' : '');
+      return;
+    }
     if (usedPaste.current) {
       setStatus('Pasted text is excluded from speed scoring and practice history.');
       return;
@@ -462,11 +482,33 @@ function App() {
     }
   }
 
-  function exportProgress() {
-    const url = URL.createObjectURL(new Blob([historyCsv(progress)], { type: 'text/csv;charset=utf-8' }));
+  function nextPilot(skip: boolean) {
+    if (skip) {
+      cancelCorrections();
+      const score: PilotScore = { exercise: plan[pilotIndex], outcome: 'skipped',
+        correctionUnavailable: correctionUnavailable.current };
+      setPilotScores(previous => [...previous, score]);
+    }
+    const nextExercise = plan[pilotIndex + 1];
+    reset();
+    setStatus('');
+    if (!nextExercise) {
+      setPilotDone(true);
+      requestAnimationFrame(() => nextButton.current?.focus());
+      return;
+    }
+    setPilotIndex(pilotIndex + 1);
+    setExercise(nextExercise);
+    setAssistance(nextExercise.condition);
+    requestAnimationFrame(() => field.current?.focus());
+  }
+
+  function exportScores() {
+    const csv = pilot ? pilotCsv(pilot.code, pilot.order, pilotScores) : historyCsv(progress);
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'adatype-scores.csv';
+    link.download = pilot ? `adatype-pilot-${pilot.code}.csv` : 'adatype-scores.csv';
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -477,21 +519,25 @@ function App() {
     <main>
       <header>
         <div className="brand"><span className="mark" aria-hidden="true">Aa</span><h1>AdaType</h1></div>
-        <nav aria-label="Workspace">
+        {!pilot && <nav aria-label="Workspace">
           {([['practice', 'Practice'], ['editor', 'Free typing'], ['progress', 'Progress']] as const).map(([id, name]) =>
             <button key={id} aria-current={mode === id ? 'page' : undefined} disabled={busy} onClick={() => void switchMode(id)}>
               {name}
             </button>
           )}
-        </nav>
+        </nav>}
       </header>
       <div className="workspace">
         <section className="panel" aria-labelledby="workspace-title">
-          <h2 id="workspace-title">{isPractice ? 'Typing practice' : mode === 'editor' ? 'Free typing' : 'Your progress'}</h2>
+          <h2 id="workspace-title">{pilot ? 'Supervised usability pilot' : isPractice ? 'Typing practice' :
+            mode === 'editor' ? 'Free typing' : 'Your progress'}</h2>
           {mode === 'progress' && demoProfile && <p className="muted">This profile includes simulated practice history.</p>}
-          {mode === 'progress' ? (
+          {pilotDone ? <>
+            <p>Session complete. Download the scores to share with the facilitator.</p>
+            <button ref={nextButton} className="primary" onClick={exportScores}>Download pilot scores</button>
+          </> : mode === 'progress' ? (
             progress.length ? <>
-              <button disabled={busy} onClick={exportProgress}>Export scores (CSV)</button>
+              <button disabled={busy} onClick={exportScores}>Export scores (CSV)</button>
               {(['Unassisted', 'Assisted'] as const).map(label => {
               const group = progress.filter(attempt => attempt.assisted === (label === 'Assisted'));
               const latest = group.at(-1);
@@ -559,11 +605,14 @@ function App() {
             {undo && !result && <button onClick={() => undoCorrection(undo)}>Undo correction to “{undo.replacement}”</button>}
             {isPractice && <div className="actions">
               {result ? <>
-                <button ref={nextButton} className="primary" aria-disabled={busy} onClick={() => { if (!busy) void next(); }}>Next phrase</button>
+                <button ref={nextButton} className="primary" aria-disabled={busy} onClick={() => {
+                  if (!busy) pilot ? nextPilot(false) : void next();
+                }}>{pilot && pilotIndex + 1 === plan.length ? 'Finish session' : 'Next phrase'}</button>
                 {savedAttempt && !busy && <button onClick={() => void saveAttempt(savedAttempt)}>Retry save</button>}
               </> : <>
                 {started && (paused ? <button className="primary" disabled={busy} onClick={resume}>Resume</button> :
                   <button disabled={busy} onClick={pause}>Pause</button>)}
+                {pilot ? <button disabled={busy} onClick={() => nextPilot(true)}>Skip phrase</button> :
                 <button disabled={busy} onClick={() => {
                   if (started) {
                     reset();
@@ -572,14 +621,21 @@ function App() {
                   } else {
                     void next();
                   }
-                }}>{started ? 'Restart' : 'Skip phrase'}</button>
+                }}>{started ? 'Restart' : 'Skip phrase'}</button>}
               </>}
             </div>}
             {result && <section aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} /></section>}
           </>}
           <p role="status" className="status">{status}</p>
         </section>
-        <aside className="panel settings" aria-labelledby="settings-title">
+        {pilot ? <aside className="panel settings" aria-labelledby="pilot-title">
+          <h2 id="pilot-title">Pilot session</h2>
+          <p>{pilotDone ? 'Completed session' : `Phrase ${pilotIndex + 1} of ${plan.length}`}</p>
+          <p>Word suggestions are {assistance === 'suggest' ? 'on' : 'off'} for this phrase.</p>
+          <p>You can pause, skip a phrase, or stop at any point. Scores stay in this tab until you download them.</p>
+          {!pilotDone && <button disabled={!pilotScores.length} onClick={exportScores}>Download partial scores</button>}
+          <p><a href={window.location.pathname}>Exit to ordinary practice</a></p>
+        </aside> : <aside className="panel settings" aria-labelledby="settings-title">
           <h2 id="settings-title">Practice settings</h2>
           <label htmlFor="assistance">Word correction</label>
           <select id="assistance" aria-describedby="assistance-help" value={assistance} disabled={busy}
@@ -629,11 +685,37 @@ function App() {
               void loadProgress();
             }}>Clear guest scores</button>}
           </div>
-        </aside>
+        </aside>}
       </div>
     </main>
   );
 }
 
+function PilotEntry({ order }: { order: PilotOrder }) {
+  const [code, setCode] = useState('');
+  const [approved, setApproved] = useState(false);
+  const [start, setStart] = useState(false);
+  if (start) return <App pilot={{ code, order }} />;
+  return <main><section className="panel" aria-labelledby="pilot-start">
+    <h1 id="pilot-start">AdaType usability pilot</h1>
+    <p>This session uses a facilitator-assigned code and keeps scores in this tab. When word suggestions are
+      enabled, the local API processes the current word and its preceding word. A download contains only
+      scores and trial labels.</p>
+    <form onSubmit={event => { event.preventDefault(); if (approved && pilotCode.test(code)) setStart(true); }}>
+      <label htmlFor="pilot-code">Assigned participant code</label>
+      <input id="pilot-code" value={code} maxLength={24} autoComplete="off"
+        onChange={event => setCode(event.target.value.trim())} required />
+      <p className="muted">Enter the study code given by the facilitator.</p>
+      <label className="checkbox"><input type="checkbox" checked={approved}
+        onChange={event => setApproved(event.target.checked)} /> The facilitator has confirmed my consent.</label>
+      <button className="primary" disabled={!approved || !pilotCode.test(code)}>Start session</button>
+    </form>
+    <p><a href={window.location.pathname}>Return to ordinary practice</a></p>
+  </section></main>;
+}
+
 const root = document.getElementById('root');
-if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);
+const pilotOrder = new URLSearchParams(window.location.search).get('pilot');
+if (root) createRoot(root).render(<StrictMode>
+  {pilotOrder === 'ab' || pilotOrder === 'ba' ? <PilotEntry order={pilotOrder} /> : <App />}
+</StrictMode>);

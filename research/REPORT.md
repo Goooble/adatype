@@ -323,3 +323,48 @@ At 16 attempts, letter Brier loss was down 0.00106 [95% CI 0.00044 to 0.00181]. 
 **Proposed duration policy.** Keep the recent-history estimate and add a one-sided prediction bound based on held-out duration residuals, including manual repair time and the mismatch between median gaps and mean elapsed time. Use pooled residual quantiles until an individual's residual history is large enough to support a stable personal estimate. Validate probability of fit by history size, duration, and burden on independent matched probes. Compare overrun, best-fit and abstention rates at equal coverage so that indiscriminately recommending the shortest prompt cannot win. Let users choose a budget, such as 5, 10 or 20 seconds, and allow them to choose a longer prompt if desired. If no option plausibly fits, explain the mismatch and offer the shortest available choice. The budget would guide selection while users retain control over completion. This proposal awaits review.
 
 The proposed experimental learning simulator remains separate from this stationary replay. It includes negative controls and alternative learning, fatigue and forgetting mechanisms to expose circular comparisons. [Simulator assumptions and learning proposal](SIMULATOR_ASSUMPTIONS.md) · [Reproduction commands](../README.md#week-6-follow-up)
+
+## Week 7 experimental evaluation and Week 8 ablation
+
+The frozen motor-first policies and priors were carried into a new evaluation. Development and evaluation used separate scenario seeds, donor partitions and vocabulary. The held-out run used 70 Mendeley donors, 560 fixed probes and 700 post-calibration selections per practice policy. The eight probes for each donor never entered history. The offline correction timeline used a predetermined sequence independent of the adaptive selector. The stationary simulator models task behavior while keeping user ability fixed.
+
+### Correction baselines and calibration efficiency
+
+All arms processed the same eligible nonfinal words. The dictionary baseline used ordinary one-edit candidates ranked by frequency. The geometry-only arm used the live scoring rule with pooled edit counts removed. Pooled and personalized arms shared the live geometry, frequency, language context and confidence rules. CER and WER measure post-repair character and word edit distance. Precision and recall refer to automatic changes. False changes are per 100 eligible correct words. Manual burden includes simulated Backspace and retyping actions.
+
+| Repeat filtering off | Final CER | Final WER | Precision | Recall | False changes / 100 | Manual actions / 100 chars | Physical keystrokes / produced char |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Correction off | 1.958% | 5.783% | — | 0.00% | 0.000 | 8.09 | 1.129 |
+| Dictionary | 2.244% | 7.304% | 40.28% | 18.83% | 3.288 | 7.17 | 1.116 |
+| Geometry only | 1.735% | 4.631% | 87.39% | 21.00% | 0.000 | 7.16 | 1.122 |
+| Pooled legacy | 1.693% | 4.424% | 88.10% | 24.03% | 0.000 | 7.01 | 1.121 |
+| Personalized, 16 attempts | 1.689% | 4.401% | 88.98% | 24.46% | 0.000 | 6.98 | 1.120 |
+
+| Prior attempts | Median intended words | Profiles with observed edits, filtering off | Profiles with observed edits, filtering on | Personalized CER, filtering off | Personalized CER, filtering on |
+|---|---:|---:|---:|---:|---:|
+| 0 | 0 | 0/70 | 0/70 | 1.693% | 0.500% |
+| 3 | 19 | 26/70 | 18/70 | 1.693% | 0.500% |
+| 8 | 53 | 34/70 | 25/70 | 1.689% | 0.500% |
+| 16 | 116 | 37/70 | 29/70 | 1.689% | 0.496% |
+
+At 16 attempts, personal minus pooled final CER was −0.004 percentage points (paired 95% bootstrap interval −0.017 to +0.008) in both filtering conditions. The intervals resample donors, with all eight probes kept together. The data provide no meaningful personalization gain at these exposure levels. The dictionary arm illustrates why increased intervention coverage can coexist with worse accuracy. Its replacement coverage was 5.72%, compared with 3.34% for pooled legacy. No-correction CER was 0.664% with repeat filtering on. The repeat effect reflects explicitly injected held repeats and cannot establish the benefit or cost of filtering in everyday typing.
+
+### What drives the exercise ranking
+
+All policies start from three common calibration prompts. Removing pace disables the cap and over-budget penalty. Removing transitions suppresses their error and gap terms. Removing the repeat signal suppresses its key and burden terms. The full ranker and all historical artifacts stay frozen.
+
+| Practice policy | Seconds / prompt | Prompts over 10 s | ms / intended char | Manual actions / 100 intended chars | Weak-feature coverage |
+|---|---:|---:|---:|---:|---:|
+| Fixed | 12.82 | 60.57% | 320.36 | 6.65 | 7.93% |
+| Weak-key | 13.23 | 67.43% | 317.93 | 5.94 | 7.24% |
+| Length-only | 9.57 | 40.57% | 319.37 | 6.21 | 8.09% |
+| Full adaptive | 10.29 | 49.57% | 306.24 | 5.50 | 7.50% |
+| Without pace | 13.53 | 69.43% | 319.87 | 6.00 | 7.39% |
+| Without transitions | 10.33 | 49.71% | 305.88 | 5.55 | 7.35% |
+| Without repeat signal | 10.29 | 49.29% | 306.24 | 5.51 | 7.51% |
+
+Full adaptive was 3.24 seconds faster than without pace (95% interval 2.57 to 3.94 seconds). Against length-only, it added 0.72 seconds per prompt (0.48 to 0.97) and nine percentage points of overruns. It also used 13.13 ms less per character (8.16 to 18.34 less) and 0.71 fewer manual actions per 100 characters (0.18 to 1.30 fewer). It exposed fewer probe-defined weak features by 0.59 percentage points. These immediate trade-offs differ from the earlier follow-up, which detected no clear normalized advantage. In this run, pace had the clearest effect. Transition and repeat-signal ablations changed little in aggregate. This evidence concerns selection and immediate effort. It cannot answer whether people acquire or retain typing skill.
+
+### Application and pilot status
+
+The demo shows ordinary guest practice, optional word suggestions and held-key filtering, and adaptive recommendations from an explicitly simulated sample profile. The supervised pilot adds counterbalanced off and suggestion blocks, fresh unassisted probes, pause and skip controls, and an on-demand scores-only export. Pilot sessions stay out of practice history. Operator dry runs completed both orders in Chromium, exercised suggestion acceptance and undo, checked a skipped prompt, and passed both exports through the paired analyzer. Actual volunteer sessions remain pending approval, enrollment and consent. Synthetic replay and operator dry runs supply no human usability evidence. [Pilot protocol](PILOT.md) · [Presentation](presentation.html)
