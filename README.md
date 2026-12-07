@@ -24,11 +24,29 @@ npm run dev
 
 Open the app or the API docs. Set `ADATYPE_API_URL` when starting Vite if the API uses a different port. A fresh checkout runs with original practice prompts and built-in defaults. The API reads the legacy `data/processed/runtime-priors.json` when available. Restart the API after regenerating that file. The motor-first artifacts are for offline research. [App](http://localhost:5173) · [API docs](http://localhost:8000/docs)
 
-Practice timing starts on your first text entry. Press **Enter** in the practice field to finish whenever you are ready. AdaType scores the submitted text. Word correction checks completed words after a space. Paused time is excluded from WPM. Pasted attempts show accuracy only and are excluded from practice history.
+Practice timing starts on your first text entry. Choose **Finish attempt** whenever you are ready. Practice settings let you turn off the Enter shortcut or show live speed. AdaType scores the submitted text. Word correction checks completed words after a space. Paused time is excluded from WPM. Pasted attempts show accuracy only and are excluded from practice history.
 
 Guest practice saves scores in this browser unless you turn off **Save guest scores in this browser**. With profile recording enabled, AdaType saves a browser copy of each score and sends the practice attempt to the local API. The API stores derived statistics and scores. The browser copy contains metrics only and remains available if profile saving fails. **Progress** shows the latest and recent results for assisted and unassisted practice, marks where each score was saved, and exports a scores-only CSV. Use **Clear guest scores** in Progress to remove the browser’s guest history.
 
 In **Free typing**, the text remains in browser memory and the local API receives the current and preceding words when correction is enabled. Deleting a profile removes its attempts, feedback, and cached scores for that profile.
+
+## Product audit
+
+Open **Why this phrase?**, **Why this correction?**, and **How your scores are calculated** in the app. The settings panel also explains the statistical selector and the word ranker. The audit distinguishes live behavior, synthetic results, and open study questions. [Product audit](research/PRODUCT_AUDIT.md) · [Evidence audit](research/PRODUCT_EVIDENCE.md)
+
+To verify the main browser journey, run the API and frontend with a disposable database, then start a fresh Chromium profile as in the repeat verification below. Use the same app URL and browser debugging port:
+
+```sh
+node research/verify_product.mjs http://127.0.0.1:5191/ http://127.0.0.1:9291
+```
+
+## Learn touch typing
+
+Open **Learn** and choose a small group of keys you can comfortably reach. Use whichever hand, fingers and landmarks work for you. Start by finding the keys, then practice alternating them. Use the location guide when helpful and try recalling the positions before looking when you feel ready. The drills have no countdown or speed target.
+
+The explanation next to the drill identifies its focus and the observations behind it. A Bayesian learner tracks accuracy for each chosen key, updates from saved practice attempts, and uses that evidence to choose the next exercise. Transfer checks use a new sequence at the same scope and stay outside the model's practice history. They show how you typed a different sequence, and the app cannot tell where you looked or which finger you used.
+
+**Practice** remains available for longer prompts and optional motor assistance. Learn combines explicit technique practice with personalization. [Curriculum design and verification](research/TOUCH_TYPING_CURRICULUM.md)
 
 ## Research workflow
 
@@ -130,7 +148,7 @@ sha256sum --check research/motor-first-frozen.sha256
 
 ## Week 6 adaptive practice
 
-Practice profiles learn from saved attempts. The first three eligible attempts calibrate the selector. **Fixed practice** follows the prompt order, **Practice difficult keys** favors letters with higher estimated error rates, and **Adaptive practice** also uses key transitions, typing pace, editing burden, and recent practice. Estimates use recent key gaps and are guidance for exercise choice. Press Enter whenever you are ready to finish.
+Practice profiles learn from saved attempts. The first three eligible attempts calibrate the selector. **Fixed practice** follows the prompt order, **Practice difficult keys** favors letters with higher estimated error rates, and **Adaptive practice** also uses key transitions, typing pace, editing burden, and recent practice. Estimates use recent key gaps and are guidance for exercise choice. Choose **Finish attempt** when you are ready, or use Enter if the shortcut is enabled.
 
 Reproduce the pooled statistics and selection comparison from the frozen motor-first trials. The commands work from the repository root and write aggregate reports under `data/processed/week6/`.
 

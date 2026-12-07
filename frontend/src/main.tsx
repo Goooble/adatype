@@ -6,11 +6,13 @@ import type { Completion, Exercise, KeyEvent, Metrics, Progress, Proposal } from
 import { clearScores, historyCsv, mergeHistory, readScores, rememberScore } from './history';
 import type { HistoryEntry } from './history';
 import { localMetrics } from './practice';
+import { Curriculum } from './curriculum';
+import { CorrectionDetails, ExerciseDetails, Methodology, ScoreDetails } from './explainability';
 import { pilotCode, pilotCsv, pilotPlan } from './pilot';
 import type { PilotOrder, PilotScore } from './pilot';
 import './styles.css';
 
-type Mode = 'practice' | 'editor' | 'progress';
+type Mode = 'learn' | 'practice' | 'editor' | 'progress';
 type Assistance = 'off' | 'suggest' | 'automatic';
 type SavedAttempt = {
   id: string;
@@ -27,7 +29,7 @@ type SavedAttempt = {
   events: KeyEvent[];
 };
 type WordSpan = { id: string; position: number; word: string };
-type Edit = WordSpan & { replacement: string };
+type Edit = WordSpan & { replacement: string; explanation?: Proposal['explanation'] };
 
 function shiftSpans<T extends WordSpan>(spans: T[], left: number, right: number, delta: number,
   width: (span: T) => number): T[] {
@@ -42,11 +44,38 @@ const profileKey = 'adatype-profile';
 const recordingKey = 'adatype-recording';
 const demoKey = 'adatype-demo';
 const guestRecordingKey = 'adatype-guest-scores';
+const practicePreference = (name: string) => `adatype-practice-${name}`;
+
+function readPreference(name: string) {
+  try {
+    return localStorage.getItem(practicePreference(name));
+  } catch {
+    return null;
+  }
+}
+
+function savePreference(name: string, value: string) {
+  try {
+    localStorage.setItem(practicePreference(name), value);
+  } catch {
+    // The selection still applies in the current tab.
+  }
+}
 const starter: Exercise[] = [
   { id: 0, text: 'a robin landed near the garden gate', reason: 'Calibration' },
   { id: 1, text: 'two small boats drifted across the bay', reason: 'Calibration' },
   { id: 2, text: 'the quiet dog waited by the window', reason: 'Calibration' },
 ];
+
+function configuredAssistance(hasProfile: boolean): Assistance {
+  const preference = readPreference('assistance');
+  if (preference === 'off' || preference === 'suggest' || preference === 'automatic') return preference;
+  return hasProfile ? 'suggest' : 'off';
+}
+
+function normalizeAvoid(value: string) {
+  return [...new Set(value.toLowerCase().replace(/[^a-z]/g, ''))].join('');
+}
 
 function Score({ metrics, timed = true }: { metrics: Metrics; timed?: boolean }) {
   return <dl className="score">
@@ -66,16 +95,24 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [demoProfile, setDemoProfile] = useState(() => !pilot && localStorage.getItem(demoKey) === 'on');
   const [recording, setRecording] = useState(() => !pilot && localStorage.getItem(recordingKey) !== 'off');
   const [guestRecording, setGuestRecording] = useState(() => !pilot && localStorage.getItem(guestRecordingKey) !== 'off');
-  const [mode, setMode] = useState<Mode>('practice');
+  const [mode, setMode] = useState<Mode>(() => pilot || new URLSearchParams(window.location.search).get('view') === 'practice'
+    ? 'practice' : 'learn');
+  const [learnOpened, setLearnOpened] = useState(mode === 'learn');
   const [exercise, setExercise] = useState<Exercise>(plan[0] ?? starter[0]);
   const [text, setText] = useState('');
   const [liveElapsed, setLiveElapsed] = useState(0);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [assistance, setAssistance] = useState<Assistance>(() => !pilot && localStorage.getItem(profileKey) ? 'suggest' : 'off');
-  const [suppress, setSuppress] = useState(false);
-  const [strategy, setStrategy] = useState('adaptive');
-  const [avoid, setAvoid] = useState('');
+  const [assistance, setAssistance] = useState<Assistance>(() => pilot ? 'off' : configuredAssistance(Boolean(profile)));
+  const [suppress, setSuppress] = useState(() => !pilot && readPreference('repeat') === 'on');
+  const [enterFinishes, setEnterFinishes] = useState(() => Boolean(pilot) || readPreference('enter') !== 'off');
+  const [showSpeed, setShowSpeed] = useState(() => Boolean(pilot) || readPreference('live-speed') === 'on');
+  const [strategy, setStrategy] = useState(() => {
+    const value = pilot ? null : readPreference('strategy');
+    return value === 'fixed' || value === 'weak' ? value : 'adaptive';
+  });
+  const [avoid, setAvoid] = useState(() => pilot ? '' : normalizeAvoid(readPreference('avoid') ?? ''));
+  const [restartConfirm, setRestartConfirm] = useState(false);
   const [result, setResult] = useState<Metrics>();
   const [savedAttempt, setSavedAttempt] = useState<SavedAttempt>();
   const [pasted, setPasted] = useState(false);
@@ -96,6 +133,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const completed = useRef(false);
   const usedPaste = useRef(false);
   const nextButton = useRef<HTMLButtonElement>(null);
+  const restartButton = useRef<HTMLButtonElement>(null);
+  const restartCancel = useRef<HTMLButtonElement>(null);
+  const workspaceTitle = useRef<HTMLHeadingElement>(null);
   const attempt = useRef(crypto.randomUUID());
   const field = useRef<HTMLTextAreaElement>(null);
   const current = useRef('');
@@ -104,13 +144,17 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const consenting = Boolean(profile) && recording;
 
   useEffect(() => {
-    if (!started || paused || result || mode !== 'practice') return;
+    if (!showSpeed || !started || paused || result || mode !== 'practice') return;
     const interval = window.setInterval(() => {
       const { start, previous } = timer.current;
       setLiveElapsed(previous + (start ? performance.now() - start : 0));
     }, 250);
     return () => window.clearInterval(interval);
-  }, [started, paused, result, mode]);
+  }, [showSpeed, started, paused, result, mode]);
+
+  function focusTyping() {
+    requestAnimationFrame(() => field.current?.focus());
+  }
 
   function elapsed() {
     const clock = timer.current;
@@ -143,6 +187,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     usedPaste.current = false;
     composing.current = false;
     setPasted(false);
+    setRestartConfirm(false);
     setSavedAttempt(undefined);
     setLiveElapsed(0);
     attempt.current = crypto.randomUUID();
@@ -199,9 +244,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setProfile(response.id);
       setPracticeRecording(true);
       cancelCorrections();
-      setAssistance('suggest');
+      setAssistance(configuredAssistance(true));
       setStatus(demo ? 'Sample profile loaded with four simulated attempts.' : 'Local recording is enabled for practice.');
       if (mode === 'progress') await loadProgress(response.id);
+      return response.id;
     } catch {
       setStatus('Could not create a profile. You can still practice without recording.');
     } finally {
@@ -222,7 +268,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setProfile('');
       setProgress(mergeHistory([], readScores('')));
       cancelCorrections();
-      setAssistance('off');
+      setAssistance(configuredAssistance(false));
       setStatus('Local profile deleted.');
     } catch {
       setStatus('The profile could not be deleted. Try again when the API is available.');
@@ -300,14 +346,14 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     return true;
   }
 
-  function apply(edit: Edit) {
+  function apply(edit: Edit, confirmed: boolean) {
     if (!replaceWord(edit.position, edit.word, edit.replacement)) return;
     edits.current.push(edit);
     assistanceActions.current++;
     assisted.current = true;
     setCandidate(undefined);
     setUndo(edit);
-    reportFeedback(edit, true);
+    if (confirmed) reportFeedback(edit, true);
   }
 
   function undoCorrection(edit: Edit) {
@@ -332,6 +378,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     setUndo(edits.current.at(-1));
     setCandidate(undefined);
     put(value);
+    if (restartConfirm) setRestartConfirm(false);
     if (native.inputType?.startsWith('delete')) corrections.current++;
     recordTextEntry(value, native.inputType || 'input', native.isComposing || composing.current);
     if (native.inputType !== 'insertText' || native.isComposing || composing.current
@@ -352,8 +399,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       if (!span || !proposal || epoch !== inputEpoch.current) return;
       const end = span.position + word.length;
       if (!/\s/.test(current.current.charAt(end))) return;
-      const edit = { ...span, replacement: proposal.replacement };
-      if (assistance === 'automatic' && proposal.automatic) apply(edit);
+      const edit = { ...span, replacement: proposal.replacement, explanation: proposal.explanation };
+      if (assistance === 'automatic' && proposal.automatic) apply(edit, false);
       else if (!current.current.slice(end).trim()) setCandidate(edit);
     }).catch(() => {
       if (epoch === inputEpoch.current) {
@@ -367,8 +414,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (mode === 'practice' && event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
-      if (current.current.trim() && !completed.current && !busy) {
-        event.preventDefault();
+      event.preventDefault();
+      if (enterFinishes && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         finish();
       }
       return;
@@ -407,8 +454,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     const value = current.current;
     const completion: Completion = 'manual';
     const output = value.trim();
-    if (!output || completed.current) return;
-    const restoreFocus = document.activeElement === field.current;
+    if (!output || completed.current || busy || composing.current) return;
+    const activeElement = document.activeElement;
+    const restoreFocus = activeElement === field.current || activeElement?.id === 'finish-attempt';
     completed.current = true;
     cancelCorrections();
     const duration = Math.max(1, Math.round(elapsed()));
@@ -462,7 +510,12 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     if (current.current && !result && !window.confirm('Leave this screen and discard the current text?')) return;
     setStatus('');
     reset();
+    if (nextMode === 'learn') setLearnOpened(true);
     setMode(nextMode);
+    requestAnimationFrame(() => {
+      if (nextMode === 'learn') document.getElementById('learn-title')?.focus();
+      else workspaceTitle.current?.focus();
+    });
     if (nextMode === 'progress') await loadProgress();
   }
 
@@ -516,20 +569,28 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const isPractice = mode === 'practice';
   const liveWpm = !pasted && liveElapsed >= 1000 ? Math.round(text.trim().length * 12000 / liveElapsed) : null;
   return (
-    <main>
+    <main onKeyDownCapture={event => {
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLButtonElement) {
+        event.preventDefault();
+      }
+    }}>
       <header>
         <div className="brand"><span className="mark" aria-hidden="true">Aa</span><h1>AdaType</h1></div>
         {!pilot && <nav aria-label="Workspace">
-          {([['practice', 'Practice'], ['editor', 'Free typing'], ['progress', 'Progress']] as const).map(([id, name]) =>
+          {([['learn', 'Learn'], ['practice', 'Practice'], ['editor', 'Free typing'], ['progress', 'Progress']] as const).map(([id, name]) =>
             <button key={id} aria-current={mode === id ? 'page' : undefined} disabled={busy} onClick={() => void switchMode(id)}>
               {name}
             </button>
           )}
         </nav>}
       </header>
-      <div className="workspace">
+      {learnOpened && !pilot && <div hidden={mode !== 'learn'}>
+        <Curriculum profile={profile} recording={recording} enableProfile={() => enable()}
+          enableRecording={() => setPracticeRecording(true)} openPractice={() => void switchMode('practice')} />
+      </div>}
+      {mode !== 'learn' && <div className="workspace">
         <section className="panel" aria-labelledby="workspace-title">
-          <h2 id="workspace-title">{pilot ? 'Supervised usability pilot' : isPractice ? 'Typing practice' :
+          <h2 id="workspace-title" ref={workspaceTitle} tabIndex={-1}>{pilot ? 'Supervised usability pilot' : isPractice ? 'Typing practice' :
             mode === 'editor' ? 'Free typing' : 'Your progress'}</h2>
           {mode === 'progress' && demoProfile && <p className="muted">This profile includes simulated practice history.</p>}
           {pilotDone ? <>
@@ -538,8 +599,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           </> : mode === 'progress' ? (
             progress.length ? <>
               <button disabled={busy} onClick={exportScores}>Export scores (CSV)</button>
-              {(['Unassisted', 'Assisted'] as const).map(label => {
-              const group = progress.filter(attempt => attempt.assisted === (label === 'Assisted'));
+              <p className="muted">Scores are grouped by whether a correction or repeat filter actually changed the input.</p>
+              {([false, true] as const).map(applied => {
+              const label = applied ? 'Assistance applied' : 'No assistance applied';
+              const group = progress.filter(attempt => attempt.assisted === applied);
               const latest = group.at(-1);
               const prior = group.slice(0, -1);
               const baseline = prior.find(attempt => (attempt.timing_method ?? null) === (latest?.timing_method ?? null));
@@ -574,14 +637,19 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
               <p id="prompt-text">{exercise.text}</p>
               {exercise.reason === 'Calibration' && <p className="muted">Type at your usual pace. Calibration gives you a baseline for speed and accuracy.</p>}
+              {!pilot && <ExerciseDetails exercise={exercise} />}
             </div>}
-            {isPractice && started && !result && <p className="live-speed">
+            {isPractice && showSpeed && started && !result && <p className="live-speed">
               <strong>{liveWpm === null ? '—' : liveWpm} WPM</strong>{' '}
               <span className="muted">{pasted ? 'Pasted attempt is unscored for speed' : 'Live speed before accuracy adjustment'}{paused ? ' · paused' : ''}</span>
             </p>}
             {mode === 'editor' && <p>Try the same word correction on your own writing, without a practice prompt or score.</p>}
             <label htmlFor="typing">{isPractice ? 'Type the phrase above' : 'Your text'}</label>
-            {isPractice && <p id="timing-help" className="muted setting-help">Timing starts when you type. Press Enter in the typing field when you’re ready to finish.</p>}
+            {isPractice && <p id="timing-help" className="muted setting-help">
+              Timing starts when you type. {pilot ? 'Press Enter when you’re ready to finish.' :
+                enterFinishes ? 'Press Enter or choose Finish attempt when you’re ready.' : 'Choose Finish attempt when you’re ready.'}
+              {paused && ' Practice paused.'}
+            </p>}
             <textarea id="typing" ref={field} value={text} onChange={change} onKeyDown={keyDown}
               onKeyUp={event => {
                 firstKey.current = null;
@@ -598,11 +666,18 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               maxLength={isPractice ? 240 : undefined} spellCheck={false} autoComplete="off" autoCorrect="off"
               readOnly={isPractice && (paused || Boolean(result) || busy)} />
             {!isPractice && <p id="editor-note" className="muted">This text stays in this tab. With suggestions enabled, the current and preceding words are processed by the local API.</p>}
-            {candidate && <div className="actions">
-              <button onClick={() => apply(candidate)}>Use “{candidate.replacement}”</button>
-              <button onClick={() => { reportFeedback(candidate, false); setCandidate(undefined); }}>Keep “{candidate.word}”</button>
+            <p className="sr-only" role="status">{candidate ? `Suggestion available for ${candidate.word}.` : ''}</p>
+            {candidate && <div className="correction">
+              <div className="actions">
+                <button onClick={() => { apply(candidate, true); focusTyping(); }}>Use “{candidate.replacement}”</button>
+                <button onClick={() => { reportFeedback(candidate, false); setCandidate(undefined); focusTyping(); }}>Keep “{candidate.word}”</button>
+              </div>
+              {!pilot && <CorrectionDetails explanation={candidate.explanation} />}
             </div>}
-            {undo && !result && <button onClick={() => undoCorrection(undo)}>Undo correction to “{undo.replacement}”</button>}
+            {undo && !result && <div className="correction">
+              <button onClick={() => { undoCorrection(undo); focusTyping(); }}>Undo correction to “{undo.replacement}”</button>
+              {!pilot && !candidate && <CorrectionDetails explanation={undo.explanation} />}
+            </div>}
             {isPractice && <div className="actions">
               {result ? <>
                 <button ref={nextButton} className="primary" aria-disabled={busy} onClick={() => {
@@ -610,21 +685,35 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                 }}>{pilot && pilotIndex + 1 === plan.length ? 'Finish session' : 'Next phrase'}</button>
                 {savedAttempt && !busy && <button onClick={() => void saveAttempt(savedAttempt)}>Retry save</button>}
               </> : <>
-                {started && (paused ? <button className="primary" disabled={busy} onClick={resume}>Resume</button> :
-                  <button disabled={busy} onClick={pause}>Pause</button>)}
+                {!pilot && <button id="finish-attempt" className="primary" disabled={busy || !text.trim()}
+                  onClick={finish}>Finish attempt</button>}
+                {started && <button disabled={busy} onClick={paused ? resume : pause}>{paused ? 'Resume' : 'Pause'}</button>}
                 {pilot ? <button disabled={busy} onClick={() => nextPilot(true)}>Skip phrase</button> :
-                <button disabled={busy} onClick={() => {
-                  if (started) {
-                    reset();
-                    setStatus('');
-                    requestAnimationFrame(() => field.current?.focus());
-                  } else {
-                    void next();
-                  }
-                }}>{started ? 'Restart' : 'Skip phrase'}</button>}
+                  <button ref={restartButton} disabled={busy} aria-expanded={started ? restartConfirm : undefined}
+                    aria-controls={started ? 'restart-confirmation' : undefined} onClick={() => {
+                      if (!started) {
+                        void next();
+                        return;
+                      }
+                      setRestartConfirm(true);
+                      requestAnimationFrame(() => restartCancel.current?.focus());
+                    }}>{started ? 'Restart' : 'Skip phrase'}</button>}
               </>}
             </div>}
-            {result && <section aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} /></section>}
+            {isPractice && !pilot && started && !result && <div id="restart-confirmation" className="restart-confirmation"
+              hidden={!restartConfirm} aria-labelledby="restart-question" role="group">
+              <p id="restart-question">Restart this attempt and clear what you typed?</p>
+              <div className="actions">
+                <button ref={restartCancel} onClick={() => {
+                  setRestartConfirm(false);
+                  restartButton.current?.focus();
+                }}>Keep typing</button>
+                <button onClick={() => { reset(); setStatus('Attempt restarted.'); focusTyping(); }}>Clear and restart</button>
+              </div>
+            </div>}
+            {result && <section className="attempt-result" aria-label="Attempt results"><h3>Attempt complete</h3>
+              <Score metrics={result} timed={!pasted} />{!pilot && <ScoreDetails />}
+            </section>}
           </>}
           <p role="status" className="status">{status}</p>
         </section>
@@ -634,28 +723,58 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <p>Word suggestions are {assistance === 'suggest' ? 'on' : 'off'} for this phrase.</p>
           <p>You can pause, skip a phrase, or stop at any point. Scores stay in this tab until you download them.</p>
           {!pilotDone && <button disabled={!pilotScores.length} onClick={exportScores}>Download partial scores</button>}
-          <p><a href={window.location.pathname}>Exit to ordinary practice</a></p>
+          <p><a href={window.location.pathname + '?view=practice'}>Exit to ordinary practice</a></p>
         </aside> : <aside className="panel settings" aria-labelledby="settings-title">
           <h2 id="settings-title">Practice settings</h2>
           <label htmlFor="assistance">Word correction</label>
           <select id="assistance" aria-describedby="assistance-help" value={assistance} disabled={busy}
-            onChange={event => { cancelCorrections(); setCandidate(undefined); setAssistance(event.target.value as Assistance); }}>
+            onChange={event => {
+              const value = event.target.value as Assistance;
+              cancelCorrections();
+              setCandidate(undefined);
+              setAssistance(value);
+              savePreference('assistance', value);
+            }}>
             <option value="off">Off</option><option value="suggest">Suggest changes</option>
             <option value="automatic">Apply high-confidence changes</option>
           </select>
           <p id="assistance-help" className="muted setting-help">Choose whether AdaType leaves words alone, offers suggestions, or applies high-confidence changes after a space. You can undo an applied change. Guest correction uses a general model. A profile can personalize it from your practice.</p>
           <label className="checkbox"><input type="checkbox" checked={suppress} aria-describedby="repeat-help"
-            onChange={event => setSuppress(event.target.checked)} /> Ignore held-key repeats</label>
-          <p id="repeat-help" className="muted setting-help">Filters extra letters generated by holding down a key. Separate presses still work for double letters.</p>
+            onChange={event => {
+              setSuppress(event.target.checked);
+              savePreference('repeat', event.target.checked ? 'on' : 'off');
+            }} /> Ignore held-key repeats</label>
+          <p id="repeat-help" className="muted setting-help">Filters repeated letters from an extended key hold. Two separate presses still work.</p>
+          <label className="checkbox"><input type="checkbox" checked={enterFinishes} aria-describedby="enter-help"
+            onChange={event => {
+              setEnterFinishes(event.target.checked);
+              savePreference('enter', event.target.checked ? 'on' : 'off');
+            }} /> Enter finishes the attempt</label>
+          <p id="enter-help" className="muted setting-help">Turn this off if Enter is easy to press by accident. The Finish attempt button stays available.</p>
+          <label className="checkbox"><input type="checkbox" checked={showSpeed} aria-describedby="speed-help"
+            onChange={event => {
+              setShowSpeed(event.target.checked);
+              savePreference('live-speed', event.target.checked ? 'on' : 'off');
+            }} /> Show speed while typing</label>
+          <p id="speed-help" className="muted setting-help">Your speed is still shown after each scored attempt.</p>
           <label htmlFor="strategy">Next practice phrase</label>
-          <select id="strategy" aria-describedby="strategy-help" value={strategy} onChange={event => setStrategy(event.target.value)}>
+          <select id="strategy" aria-describedby="strategy-help" value={strategy} onChange={event => {
+            const value = event.target.value;
+            setStrategy(value === 'fixed' || value === 'weak' ? value : 'adaptive');
+            savePreference('strategy', value);
+          }}>
             <option value="adaptive">Adaptive practice</option><option value="fixed">Fixed practice</option>
             <option value="weak">Practice difficult keys</option>
           </select>
           <p id="strategy-help" className="muted setting-help">Adaptive balances difficult letters and transitions with your recent pace. Fixed follows the prompt order. Difficult keys focuses on letter errors.</p>
           <label htmlFor="avoid">Letters to avoid</label>
-          <input id="avoid" aria-describedby="avoid-help" value={avoid} onChange={event => setAvoid([...new Set(event.target.value.toLowerCase().replace(/[^a-z]/g, ''))].join(''))} />
+          <input id="avoid" aria-describedby="avoid-help" value={avoid} onChange={event => {
+            const value = normalizeAvoid(event.target.value);
+            setAvoid(value);
+            savePreference('avoid', value);
+          }} />
           <p id="avoid-help" className="muted setting-help">Exclude these letters from future prompts.</p>
+          <Methodology />
           <div className="profile">
             <h3>{demoProfile ? 'Sample profile' : 'Local profile'}</h3>
             <p className="muted">{profile ? 'Saved practice summaries personalize your sessions. A copy of each new score also stays in this browser.' :
@@ -686,7 +805,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
             }}>Clear guest scores</button>}
           </div>
         </aside>}
-      </div>
+      </div>}
     </main>
   );
 }
@@ -710,7 +829,7 @@ function PilotEntry({ order }: { order: PilotOrder }) {
         onChange={event => setApproved(event.target.checked)} /> The facilitator has confirmed my consent.</label>
       <button className="primary" disabled={!approved || !pilotCode.test(code)}>Start session</button>
     </form>
-    <p><a href={window.location.pathname}>Return to ordinary practice</a></p>
+    <p><a href={window.location.pathname + '?view=practice'}>Return to ordinary practice</a></p>
   </section></main>;
 }
 

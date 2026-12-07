@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const app = process.argv[2] ?? 'http://127.0.0.1:5191/';
+const practiceUrl = new URL(app);
+practiceUrl.searchParams.set('view', 'practice');
 const devtools = process.argv[3] ?? 'http://127.0.0.1:9291';
 const tabs = await (await fetch(`${devtools}/json/list`)).json();
 const tab = tabs.find(({ type, url }) => type === 'page' && (url === app || url === 'about:blank'));
@@ -73,7 +75,7 @@ async function hold(value) {
 }
 
 try {
-  await command('Page.navigate', { url: app });
+  await command('Page.navigate', { url: practiceUrl.href });
   for (let attempt = 0; attempt < 50; attempt++) {
     if (await evaluate('Boolean(document.querySelector("#typing"))')) break;
     await delay(100);

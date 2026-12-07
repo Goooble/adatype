@@ -51,3 +51,104 @@ input[type="checkbox"] { width: 1.15rem; height: 1.15rem; accent-color: #245a46;
 .history-table caption { font-weight: 650; text-align: left; margin-bottom: .45rem; }
 .history-table th, .history-table td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--border, #d7ddd3); }
 .clear-scores { margin-top: .75rem; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.correction + .correction, .attempt-result { margin-top: 1rem; }
+.restart-confirmation {
+  background: #f4f3e9;
+  border: 1px solid #87968a;
+  border-radius: .45rem;
+  margin-top: .75rem;
+  padding: .75rem;
+}
+.restart-confirmation .actions, .correction .actions { margin-top: .5rem; }
+details > summary { min-height: 2.75rem; padding-block: .55rem; cursor: pointer; }
+
+.learn-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.learn-section, .learn-drill, .learn-progress h3 { margin-top: 1.25rem; }
+.learn-layout h3 + p, .learn-layout p + p, .learn-layout summary + p { margin-top: .45rem; }
+.learn-presets { margin-block: .85rem; }
+.learn-presets [aria-pressed="true"] { border-width: 2px; border-color: #245a46; background: #ecf1e7; }
+.learn-prediction { margin-block: .85rem; border-inline-start: .2rem solid #245a46; padding-inline-start: .85rem; }
+.learn-target {
+  margin-block: .75rem;
+  font: 690 clamp(1.35rem, 5vw, 2rem)/1.5 ui-monospace, monospace;
+  letter-spacing: .15em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.learn-layout textarea { min-height: 4.75rem; }
+.learn-guide { margin-block: .65rem; }
+.learn-keyboard { margin-block: .65rem; }
+.learn-keyboard-row { display: flex; gap: .2rem; padding-bottom: .2rem; justify-content: center; }
+.learn-keyboard kbd {
+  flex: 0 1 2.25rem;
+  min-width: 0;
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  border-radius: .25rem;
+  border: 1px solid #87968a;
+  font: 650 .85rem/1.2 system-ui, sans-serif;
+}
+.learn-keyboard .learn-key-selected { border: 2px solid #245a46; }
+.learn-keyboard .learn-key-focus { background: #245a46; color: #fff; }
+.learn-keyboard .learn-key-focus span { position: absolute; right: 2px; top: 0; }
+@media (max-width: 46rem) { .learn-layout { grid-template-columns: 1fr; } }
+
+.visual-keyboard { display: grid; gap: .35rem; margin-block: .8rem; }
+.visual-key-row { display: flex; justify-content: center; gap: .25rem; }
+.visual-key-row > * {
+  flex: 0 1 9%;
+  min-width: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-height: 2.75rem;
+  position: relative;
+  padding: .2rem .1rem;
+  text-align: center;
+}
+.key-picker button { font-weight: 700; }
+.key-picker button[aria-pressed="true"] { background: #245a46; color: white; border-color: #245a46; }
+.key-picker button span { position: absolute; top: .15rem; right: .25rem; font-size: .65rem; }
+.visual-switch { display: flex; gap: .35rem; flex-wrap: wrap; }
+.visual-switch button { font-size: .85rem; min-height: 2.75rem; }
+.visual-switch button[aria-pressed="true"] { border-color: #245a46; background: #e4efe7; font-weight: 700; }
+.heat-keys button { line-height: 1.05; border-color: #759186; }
+.heat-keys button[aria-pressed="true"], .transfer-bars button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #203b32; }
+.heat-keys button span { font-size: clamp(.53rem, 1.4vw, .75rem); font-variant-numeric: tabular-nums; }
+.heat-unselected { color: #647169; font-size: .8rem; }
+.heat-keys [data-heat="none"] { background: #f4f4ec; border-style: dashed; }
+.heat-keys [data-heat="0"] { background: #eff4e5; }
+.heat-keys [data-heat="1"] { background: #ccdfbb; }
+.heat-keys [data-heat="2"] { background: #9ec99d; }
+.heat-keys [data-heat="3"] { background: #437e63; color: white; }
+.heat-keys [data-heat="4"] { background: #245a46; color: white; }
+.heat-legend { font-size: .8rem; }
+.heat-legend span { font-weight: 700; }
+.visual-readout { padding: .55rem .7rem; background: #edf2e9; border-radius: .4rem; margin-block: .6rem; }
+.visual-readout p { margin: .2rem 0 0; }
+.drill-progress { display: grid; gap: .3rem; margin-block: .7rem; }
+.drill-progress label { margin: 0; }
+.drill-progress progress { width: 100%; accent-color: #245a46; }
+.transfer-bars { display: flex; gap: .35rem; margin-top: .65rem; }
+.transfer-bars button { display: grid; grid-template-rows: auto 3.5rem auto; gap: .25rem; flex: 1; min-width: 0; padding: .4rem .2rem; font-size: .8rem; }
+.transfer-track { display: flex; align-items: end; background: #e8ede3; border-radius: .25rem; overflow: hidden; }
+.transfer-track span { background: #437e63; width: 100%; }
+@media (min-width: 55rem) { .learn-layout { grid-template-columns: minmax(0, 1.55fr) minmax(19rem, 1fr); } }
+@media (max-width: 54.99rem) { .learn-layout { grid-template-columns: 1fr; } }

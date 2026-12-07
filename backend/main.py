@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from curriculum import curriculum_state, record_lesson, request_lesson
+from explanation import correction_explanation, exercise_explanation, live_selection_history
 from phrases import PRACTICE_PHRASES
 from practice import practice_stats, recommend
 from simulator import profiles, simulate
@@ -43,6 +45,33 @@ class Attempt(BaseModel):
     def ordered_events(self):
         if any(a.ms > b.ms for a, b in zip(self.events, self.events[1:])):
             raise ValueError("Event timestamps must be monotonic")
+        return self
+
+
+class CurriculumRequest(BaseModel):
+    keys: str = Field(min_length=1, max_length=80)
+    mode: Literal["practice", "probe"] = "practice"
+
+    @model_validator(mode="after")
+    def reachable_letters(self):
+        keys = "".join(self.keys.split()).lower()
+        if not keys or any(key not in "abcdefghijklmnopqrstuvwxyz" for key in keys):
+            raise ValueError("Choose reachable letters from A to Z")
+        self.keys = "".join(sorted(set(keys)))
+        if self.mode == "probe" and len(self.keys) < 2:
+            raise ValueError("Choose at least two letters for a new-sequence check")
+        return self
+
+
+class CurriculumAttempt(BaseModel):
+    lesson_id: UUID
+    text: str = Field(default="", max_length=240)
+    skipped: bool = False
+
+    @model_validator(mode="after")
+    def actual_attempt(self):
+        if not self.skipped and not self.text.strip():
+            raise ValueError("Type part of the drill or choose Skip")
         return self
 
 
@@ -98,16 +127,46 @@ def delete_profile(profile: UUID):
     return Response(status_code=204)
 
 
+@app.get(PROFILE + "/{profile}/curriculum")
+def get_curriculum(profile: UUID):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        return curriculum_state(connection, str(profile))
+
+
+@app.post(PROFILE + "/{profile}/curriculum/lesson")
+def next_curriculum_lesson(profile: UUID, request: CurriculumRequest):
+    with database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        require_profile(connection, str(profile))
+        try:
+            return request_lesson(connection, str(profile), request.keys, request.mode)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+
+@app.post(PROFILE + "/{profile}/curriculum/attempt")
+def submit_curriculum_attempt(profile: UUID, attempt: CurriculumAttempt):
+    with database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        require_profile(connection, str(profile))
+        report = record_lesson(connection, str(profile), str(attempt.lesson_id), attempt.text, attempt.skipped)
+        if report is None:
+            raise HTTPException(404, "Curriculum lesson not found")
+        return report
+
+
 @app.get(PROFILE + "/{profile}/exercise")
 def exercise(profile: UUID, strategy: Literal["fixed", "weak", "adaptive"] = "adaptive",
              avoid: Annotated[str, StringConstraints(pattern=r"^[a-z]{0,26}$")] = "",
              skip: int = -1):
     with database() as connection:
         require_profile(connection, str(profile))
-        recommendation = recommend(history(connection, str(profile)), strategy, avoid, skip)
+        rows = history(connection, str(profile))
+    recommendation = recommend(live_selection_history(rows, strategy), strategy, avoid, skip)
     if recommendation is None:
         raise HTTPException(422, "No practice prompt fits these key preferences")
-    return recommendation
+    return recommendation | {"explanation": exercise_explanation(recommendation, rows, strategy)}
 
 
 @app.post(PROFILE + "/{profile}/attempts")
@@ -122,15 +181,22 @@ def submit_attempt(profile: UUID, attempt: Attempt):
             return json.loads(existing["payload"])["metrics"]
         target = PRACTICE_PHRASES[attempt.phrase_id]
         events = [event.model_dump() for event in attempt.events]
+        boundaries = {event["key"] for event in events if event["kind"] == "boundary"}
+        if "paste" in boundaries:
+            raise HTTPException(422, "Pasted attempts cannot be saved to practice history")
         result = metrics(target, attempt.final, attempt.elapsed_ms, attempt.manual_corrections)
-        learn_from_text = not any(event["kind"] == "boundary" and event["key"] in {"paste", "composition"}
-                                  for event in events)
+        if "composition" in boundaries:
+            correction_stats = summarize("", "", events)
+        else:
+            # The score uses the full phrase, but the correction model learns only attempted text.
+            _, attempted = align(target, attempt.raw, prefix=True)
+            correction_stats = summarize("".join(expected for expected, _ in attempted), attempt.raw, events)
         payload = {
             "phrase_id": attempt.phrase_id, "assisted": attempt.assisted,
             "timing_method": attempt.timing_method,
             "completion": attempt.completion,
             "finished_at_ms": attempt.finished_at_ms if attempt.finished_at_ms is not None else time_ns() // 1_000_000,
-            "metrics": result, "stats": summarize(target if learn_from_text else "", attempt.raw if learn_from_text else "", events),
+            "metrics": result, "stats": correction_stats,
             "practice": practice_stats(target, attempt.raw, events, attempt.manual_corrections,
                                        attempt.assistance_actions),
         }
@@ -178,11 +244,11 @@ def correction_proposal(request: CorrectionRequest, learned=None):
     artifacts = research_artifacts()
     proposal = correction(request.word, request.previous, learned,
                           language=artifacts.get("language"), population=artifacts.get("edits"))
-    if proposal:
-        margin = artifacts.get("margin", .18)
-        if proposal["margin"] < margin:
-            return None
-    return proposal
+    if not proposal or proposal["margin"] < artifacts.get("margin", .18):
+        return None
+    return proposal | {"explanation": correction_explanation(
+        request.word, request.previous, proposal, learned, artifacts,
+    )}
 
 
 @app.put(PROFILE + "/{profile}/feedback", status_code=204)

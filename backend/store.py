@@ -24,6 +24,26 @@ CREATE TABLE IF NOT EXISTS feedback (
     accepted INTEGER NOT NULL,
     PRIMARY KEY (profile_id, id)
 );
+CREATE TABLE IF NOT EXISTS curriculum_lessons (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    keys TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    focus TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    result TEXT,
+    evidence TEXT
+);
+CREATE INDEX IF NOT EXISTS curriculum_track ON curriculum_lessons(profile_id, keys, mode);
+CREATE UNIQUE INDEX IF NOT EXISTS curriculum_pending ON curriculum_lessons(profile_id, keys, mode)
+    WHERE result IS NULL;
+CREATE TABLE IF NOT EXISTS curriculum_state (
+    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    keys TEXT NOT NULL,
+    active_lesson_id TEXT
+);
 """
 
 
