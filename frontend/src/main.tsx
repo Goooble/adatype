@@ -894,7 +894,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const liveWpm = !pasted && liveElapsed >= 1000 ? Math.round(text.trim().length * 12000 / liveElapsed) : null;
   return (
     <main>
-      <header>
+      <header className="masthead">
         <div className="brand"><span className="mark" aria-hidden="true">Aa</span><h1>AdaType</h1></div>
         {!pilot && <nav aria-label="Workspace">
           {([['practice', 'Practice'], ['editor', 'Free typing'], ['progress', 'Progress']] as const).map(([id, name]) =>
@@ -906,16 +906,16 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       </header>
       <div className="workspace">
         <div className="practice-column">
-          <section className="panel" aria-labelledby="workspace-title">
+          <section className="panel workbench" aria-labelledby="workspace-title">
           <h2 id="workspace-title">{pilot ? 'Supervised usability pilot' : isPractice ? 'Typing practice' :
             mode === 'editor' ? 'Free typing' : 'Your progress'}</h2>
           {mode === 'progress' && demoProfile && <p className="muted">This profile includes simulated practice history.</p>}
           {pilotDone ? <>
             <p>Session complete. Download the scores to share with the facilitator.</p>
-            <button ref={nextButton} className="primary" onClick={exportScores}>Download pilot scores</button>
+            <div className="actions"><button ref={nextButton} className="primary" onClick={exportScores}>Download pilot scores</button></div>
           </> : mode === 'progress' ? (
             progress.length ? <>
-              <button disabled={busy} onClick={exportScores}>Export scores (CSV)</button>
+              <button className="export-scores" disabled={busy} onClick={exportScores}>Export scores (CSV)</button>
               {(['Unassisted', 'Assisted'] as const).map(label => {
               const group = progress.filter(attempt => attempt.assisted === (label === 'Assisted'));
               const latest = group.at(-1);
@@ -948,8 +948,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
             </> : <p>{busy ? 'Loading practice history…' : 'Complete a scored practice attempt to see your results here.'}</p>
           ) : <>
             {isPractice && <div className="prompt">
-              <p className="muted">{exercise.reason}</p>
-              {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
+              <div className="prompt-meta">
+                <p className="prompt-reason">{exercise.reason}</p>
+                {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
+              </div>
               <p id="prompt-text">{exercise.text}</p>
               {exercise.reason === 'Calibration' && <p className="muted">Type at your usual pace. Calibration gives you a baseline for speed and accuracy.</p>}
             </div>}
@@ -957,7 +959,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               <strong>{liveWpm === null ? '—' : liveWpm} WPM</strong>{' '}
               <span className="muted">{pasted ? 'Pasted attempt is unscored for speed' : 'Live speed before accuracy adjustment'}{paused ? ' · paused' : ''}</span>
             </p>}
-            {mode === 'editor' && <p>Try the same word correction on your own writing, without a practice prompt or score.</p>}
+            {mode === 'editor' && <p className="editor-intro">Try the same word correction on your own writing, without a practice prompt or score.</p>}
             <label id="typing-label" onClick={() => field.current?.focus()}>{isPractice ? 'Type the phrase above' : 'Your text'}</label>
             {isPractice && <p id="timing-help" className="muted setting-help">Timing starts when you type. Press Enter in the typing field when you’re ready to finish.</p>}
             <TypingArea field={field} value={text} suggestions={candidate} onChoose={chooseSuggestion}
@@ -1000,7 +1002,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                 }}>{started ? 'Restart' : 'Skip phrase'}</button>}
               </>}
             </div>}
-            {result && <section aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} />
+            {result && <section className="attempt-result" aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} />
               {filtered > 0 && <p>{filtered} {filtered === 1 ? 'press' : 'presses'} filtered by Bounce Keys.</p>}
             </section>}
           </>}
@@ -1101,7 +1103,7 @@ function PilotEntry({ order }: { order: PilotOrder }) {
   const [approved, setApproved] = useState(false);
   const [start, setStart] = useState(false);
   if (start) return <App pilot={{ code, order }} />;
-  return <main><section className="panel" aria-labelledby="pilot-start">
+  return <main className="pilot-entry"><section className="panel workbench" aria-labelledby="pilot-start">
     <h1 id="pilot-start">AdaType usability pilot</h1>
     <p>This session uses a facilitator-assigned code and keeps scores in this tab. When word suggestions are
       enabled, the local API processes the current word and its preceding word. A download contains only
