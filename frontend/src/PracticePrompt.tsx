@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useId, useState } from 'react';
 import type { AdaptivePromptExplanation, Exercise } from './api';
 
 function FocusEvidence({ explanation }: { explanation: AdaptivePromptExplanation }) {
@@ -20,7 +20,7 @@ function FocusEvidence({ explanation }: { explanation: AdaptivePromptExplanation
   return <div className="prompt-explanation">
     <div className="prompt-focus">
       <span className="prompt-focus-key">{target}</span>
-      <div><h3>Why this prompt?</h3><p>{messages[feature]}</p></div>
+      <p>{messages[feature]}</p>
     </div>
     <div className="prompt-evidence">
       {timing ? <>
@@ -47,9 +47,11 @@ function FocusEvidence({ explanation }: { explanation: AdaptivePromptExplanation
 }
 
 export function PracticePrompt({ exercise, pilot }: { exercise: Exercise; pilot: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const explanationId = useId();
   const explanation = pilot ? undefined : exercise.explanation;
   const adaptive = explanation?.kind === 'adaptive' ? explanation : undefined;
-  const ranges = adaptive?.highlights ?? [];
+  const ranges = expanded ? adaptive?.highlights ?? [] : [];
   const note = explanation?.kind === 'calibration' || exercise.reason === 'Calibration'
     ? 'AdaType uses this prompt to collect enough typing data to personalize practice.'
     : explanation?.kind === 'constraints'
@@ -65,11 +67,17 @@ export function PracticePrompt({ exercise, pilot }: { exercise: Exercise; pilot:
     <div className="prompt-meta">
       <p className="prompt-reason">{exercise.reason}</p>
       {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
+      {(adaptive || note) && <button type="button" className="prompt-explanation-toggle"
+        aria-expanded={expanded} aria-controls={explanationId} onClick={() => setExpanded(open => !open)}>
+        Why this prompt? <span aria-hidden="true">{expanded ? '−' : '+'}</span>
+      </button>}
     </div>
     <p id="prompt-text">{ranges.map(([start, end], index) => <Fragment key={start}>
       {exercise.text.slice(index ? ranges[index - 1][1] : 0, start)}<mark>{exercise.text.slice(start, end)}</mark>
     </Fragment>)}{exercise.text.slice(ranges.at(-1)?.[1] ?? 0)}</p>
-    {adaptive && <FocusEvidence explanation={adaptive} />}
-    {note && <p className="muted">{note}</p>}
+    {(adaptive || note) && <div id={explanationId} hidden={!expanded}>
+      {adaptive && <FocusEvidence explanation={adaptive} />}
+      {note && <p className="muted prompt-explanation-note">{note}</p>}
+    </div>}
   </div>;
 }
