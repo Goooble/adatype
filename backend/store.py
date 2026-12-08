@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS feedback (
     accepted INTEGER NOT NULL,
     PRIMARY KEY (profile_id, id)
 );
+CREATE TABLE IF NOT EXISTS corrector_profiles (
+    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL
+);
 """
 
 

@@ -1,5 +1,6 @@
 from collections import Counter
 import json
+from threading import Thread
 from time import time_ns
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -8,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 import bounce
+import learned_corrector
 from phrases import PRACTICE_PHRASES
 from practice import practice_stats, recommend
 from simulator import demo_bounce_attempts, profiles, simulate
@@ -228,6 +230,10 @@ def store_attempt(connection, profile_id, attempt, *, simulated=False):
         payload["bounce"] = True
     connection.execute("INSERT INTO attempts VALUES (?, ?, ?)",
                        (profile_id, attempt_id, json.dumps(payload)))
+    if learn_from_text and not simulated and learned_corrector.ready():
+        state = learned_corrector.load_state(connection, profile_id)
+        learned_corrector.learn_from_attempt(state, target, attempt.raw)
+        learned_corrector.save_state(connection, profile_id, state)
     if attempt.bounce_trace is not None:
         result["bounce"] = bounce.record_attempt(
             connection, profile_id, attempt_id, attempt.phrase_id, target,
@@ -267,6 +273,9 @@ def suggest(profile: UUID, request: CorrectionRequest):
     learned = Counter()
     with database() as connection:
         require_profile(connection, profile_id)
+        if learned_corrector.ready():
+            state = learned_corrector.load_state(connection, profile_id)
+            return learned_corrector.propose(request.word, request.previous, state)
         for row in history(connection, profile_id):
             for expected, observed, count in row["stats"]["edits"]:
                 learned[expected, observed] += count
@@ -283,6 +292,8 @@ def suggest(profile: UUID, request: CorrectionRequest):
 
 @app.post(PROFILE + "/correction")
 def suggest_for_guest(request: CorrectionRequest):
+    if learned_corrector.ready():
+        return learned_corrector.propose(request.word, request.previous)
     return correction_proposal(request)
 
 
@@ -302,10 +313,39 @@ def feedback(profile: UUID, observation: Feedback):
     with database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         require_profile(connection, str(profile))
+        earlier = connection.execute("SELECT accepted FROM feedback WHERE profile_id = ? AND id = ?",
+                                     (str(profile), str(observation.id))).fetchone()
         connection.execute(
             "INSERT INTO feedback VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(profile_id, id) DO UPDATE SET accepted = excluded.accepted",
             (str(profile), str(observation.id), observation.original.lower(),
              observation.replacement.lower(), int(observation.accepted)),
         )
+        if learned_corrector.ready() and (earlier is None or bool(earlier["accepted"]) != observation.accepted):
+            state = learned_corrector.load_state(connection, str(profile))
+            original, replacement = observation.original.lower(), observation.replacement.lower()
+            if observation.accepted:
+                learned_corrector.learn(state, original, replacement)
+            else:
+                learned_corrector.learn(state, original, original, rejected=replacement)
+            learned_corrector.save_state(connection, str(profile), state)
     return Response(status_code=204)
+
+
+@app.get(PROFILE + "/{profile}/corrector")
+def corrector_summary(profile: UUID):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        return learned_corrector.summary(learned_corrector.load_state(connection, str(profile)))
+
+
+@app.delete(PROFILE + "/{profile}/corrector", status_code=204)
+def reset_corrector(profile: UUID):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        connection.execute("DELETE FROM corrector_profiles WHERE profile_id = ?", (str(profile),))
+    return Response(status_code=204)
+
+
+if learned_corrector.ready():
+    Thread(target=learned_corrector.warm, daemon=True).start()

@@ -1,0 +1,61 @@
+{
+ "features": [
+  "keep",
+  "zipf",
+  "zipf_gain",
+  "keep_zipf",
+  "cost",
+  "swap",
+  "near",
+  "far",
+  "omit",
+  "insert",
+  "dup",
+  "first_miss",
+  "ops",
+  "bigram",
+  "habit_key",
+  "habit_type",
+  "known",
+  "fix_history",
+  "error_rate"
+ ],
+ "weights": [
+  -0.56328,
+  5.12493,
+  5.38117,
+  2.31028,
+  -1.38875,
+  0.86266,
+  -0.58333,
+  -2.92855,
+  0.19593,
+  -1.94647,
+  0.48867,
+  -0.43199,
+  -1.2485,
+  0.00907,
+  1.34928,
+  3.12684,
+  -0.7385,
+  0.38592,
+  1.63017
+ ],
+ "tau_suggest": 0.5,
+ "tau_auto": 0.795,
+ "rate": 0.3,
+ "l2": 0.1,
+ "meta": {
+  "train_words": 25152,
+  "dev_words": 7535,
+  "train_nll": 0.0731,
+  "dev_nll": 0.0717,
+  "seeds": {
+   "train": 1001,
+   "dev": 2002,
+   "test": 3003
+  },
+  "note": "Trained on seeded simulator typists; thresholds calibrated on dev.",
+  "rate_note": "online weight rate chosen on dev typists (0.05/0.3/1.0 compared)"
+ }
+}
