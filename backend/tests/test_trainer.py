@@ -90,8 +90,15 @@ class ProfileTests(unittest.TestCase):
     def test_demo_is_scoped_to_its_own_profile(self):
         sample = self.client.post("/api/v1/profiles", params={"demo": True})
         demo = "/api/v1/profiles/" + sample.json()["id"]
-        self.assertEqual(len(self.client.get(demo + "/progress").json()), 4)
+        attempts = self.client.get(demo + "/progress").json()
+        self.assertEqual(len(attempts), 19)
+        self.assertTrue(all(row["timing_method"] == "simulated" for row in attempts))
+        calibration = self.client.get(demo + "/bounce-keys").json()
+        self.assertTrue(calibration["enabled"])
+        self.assertEqual(calibration["personal_ms"], 43)
+        self.assertEqual(calibration["keys"], {"KeyL": 68, "KeyT": 88})
         self.assertEqual(self.client.get(self.profile + "/progress").json(), [])
+        self.assertIsNone(self.client.get(self.profile + "/bounce-keys").json()["personal_ms"])
 
     def test_progress_marks_first_input_timing_and_supports_legacy_attempts(self):
         for payload in (self.attempt(), self.attempt(timing_method="first_input")):

@@ -3,6 +3,9 @@ import type { ChangeEvent, KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, api } from './api';
 import type { Completion, Exercise, KeyEvent, Metrics, Progress, Proposal } from './api';
+import { BounceMap } from './BounceMap';
+import { BounceFilter, initialBounce, printableCode, resolveThreshold } from './bounce';
+import type { BounceProfile, BounceTrace, PhysicalEvent } from './bounce';
 import { clearScores, historyCsv, mergeHistory, readScores, rememberScore } from './history';
 import type { HistoryEntry } from './history';
 import { localMetrics } from './practice';
@@ -25,6 +28,7 @@ type SavedAttempt = {
   completion: Completion;
   finished_at_ms: number;
   events: KeyEvent[];
+  bounce_trace: BounceTrace;
 };
 type WordSpan = { id: string; position: number; word: string };
 type Edit = WordSpan & { replacement: string };
@@ -41,7 +45,13 @@ function shiftSpans<T extends WordSpan>(spans: T[], left: number, right: number,
 const profileKey = 'adatype-profile';
 const recordingKey = 'adatype-recording';
 const demoKey = 'adatype-demo';
+const demoProfileKey = 'adatype-demo-profile';
+const demoRecordingKey = 'adatype-demo-recording';
+const savedLocalProfileKey = 'adatype-before-demo-profile';
+const savedLocalRecordingKey = 'adatype-before-demo-recording';
+const savedLocalAssistanceKey = 'adatype-before-demo-assistance';
 const guestRecordingKey = 'adatype-guest-scores';
+const guestBounceKey = 'adatype-guest-bounce';
 const starter: Exercise[] = [
   { id: 0, text: 'a robin landed near the garden gate', reason: 'Calibration' },
   { id: 1, text: 'two small boats drifted across the bay', reason: 'Calibration' },
@@ -74,6 +84,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [paused, setPaused] = useState(false);
   const [assistance, setAssistance] = useState<Assistance>(() => !pilot && localStorage.getItem(profileKey) ? 'suggest' : 'off');
   const [suppress, setSuppress] = useState(false);
+  const [guestBounceEnabled, setGuestBounceEnabled] = useState(() => localStorage.getItem(guestBounceKey) === 'on');
+  const [bounceSettings, setBounceSettings] = useState({ owner: '', data: initialBounce });
+  const [filtered, setFiltered] = useState(0);
   const [strategy, setStrategy] = useState('adaptive');
   const [avoid, setAvoid] = useState('');
   const [result, setResult] = useState<Metrics>();
@@ -102,6 +115,41 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const inputEpoch = useRef(0);
   const composing = useRef(false);
   const consenting = Boolean(profile) && recording;
+  const bounceFilter = useRef(new BounceFilter());
+  const bounceStrikes = useRef(new Set<string>());
+  const bounceSession = useRef(crypto.randomUUID());
+  const bounceRevision = useRef(0);
+  const physical = useRef<PhysicalEvent[]>([]);
+  const physicalStart = useRef(performance.now());
+  const traceTruncated = useRef(false);
+  const practiceBounce = useRef<BounceProfile | undefined>(undefined);
+  const loadedBounce = bounceSettings.owner === profile ? bounceSettings.data : initialBounce;
+  const configuredBounce = profile ? loadedBounce : { ...loadedBounce, enabled: guestBounceEnabled };
+  const activeBounce = mode === 'practice' ? practiceBounce.current ?? configuredBounce : configuredBounce;
+
+  useEffect(() => {
+    if (pilot) return;
+    let currentOwner = true;
+    const revision = ++bounceRevision.current;
+    void api<BounceProfile>(profile ? `/${profile}/bounce-keys` : '/bounce-keys/defaults').then(data => {
+      if (currentOwner && bounceRevision.current === revision) setBounceSettings({ owner: profile, data });
+    }).catch(() => {
+      // Use the built-in settings if the profile or API is unavailable.
+    });
+    return () => { currentOwner = false; };
+  }, [pilot, profile]);
+
+  useEffect(() => {
+    if (pilot) return;
+    const onWindowBlur = () => boundary('blur');
+    const onVisibility = () => { if (document.hidden) boundary('hidden'); };
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [pilot, mode, consenting]);
 
   useEffect(() => {
     if (!started || paused || result || mode !== 'practice') return;
@@ -121,6 +169,53 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     if (mode === 'practice' && consenting && timer.current.start && !completed.current
       && (!composing.current || kind === 'boundary') && events.current.length < 4000) {
       events.current.push({ kind, key: key.slice(0, 32), ms: elapsed(), repeat });
+    }
+  }
+
+  function recordPhysical(event: Omit<PhysicalEvent, 'ms'>, stamp = performance.now()) {
+    if (pilot || mode !== 'practice' || !consenting || completed.current) return;
+    if (physical.current.length >= 4000) {
+      traceTruncated.current = true;
+      return;
+    }
+    physical.current.push({ ...event, ms: stamp - physicalStart.current });
+  }
+
+  function clearBounceTiming() {
+    bounceFilter.current.clear();
+    bounceStrikes.current.clear();
+  }
+
+  function boundary(key: string, stamp?: number) {
+    clearBounceTiming();
+    recordPhysical({ kind: 'boundary', key }, stamp);
+  }
+
+  function recordPhysicalEdit(key: string, start: number, removed: string, inserted: string, after: string) {
+    recordPhysical({ kind: 'edit', key, edit: { start, removed, inserted, after } });
+  }
+
+  async function changeBounce(action: 'enable' | 'disable' | 'reset' | 'recalibrate') {
+    clearBounceTiming();
+    if (!profile) {
+      const enabled = action === 'enable';
+      localStorage.setItem(guestBounceKey, enabled ? 'on' : 'off');
+      setGuestBounceEnabled(enabled);
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api<BounceProfile>(`/${profile}/bounce-keys`, 'PUT', { action });
+      bounceRevision.current++;
+      setBounceSettings({ owner: profile, data });
+      setStatus(action === 'reset' ? 'Bounce Keys personalization reset.'
+        : action === 'recalibrate' ? data.recent === 'updated' ? 'Bounce Keys thresholds updated.'
+          : data.recent === 'kept' ? 'Validation kept your Bounce Keys thresholds.' : 'Waiting for fresh practice evidence.'
+          : action === 'enable' ? 'Bounce Keys enabled.' : 'Bounce Keys disabled.');
+    } catch {
+      setStatus('Bounce Keys settings could not be saved.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -147,6 +242,12 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     setLiveElapsed(0);
     attempt.current = crypto.randomUUID();
     events.current = [];
+    physical.current = [];
+    physicalStart.current = performance.now();
+    traceTruncated.current = false;
+    practiceBounce.current = undefined;
+    clearBounceTiming();
+    setFiltered(0);
     edits.current = [];
     assisted.current = false;
     corrections.current = 0;
@@ -192,16 +293,32 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   async function enable(demo = false) {
     setBusy(true);
     try {
-      const response = await api<{ id: string }>(demo ? '?demo=true' : '', 'POST');
-      localStorage.setItem(profileKey, response.id);
+      let id = demo ? localStorage.getItem(demoProfileKey) : null;
+      if (id) {
+        try {
+          await api<BounceProfile>(`/${id}/bounce-keys`);
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error;
+          id = null;
+        }
+      }
+      id ??= (await api<{ id: string }>(demo ? '?demo=true' : '', 'POST')).id;
+      if (demo) localStorage.setItem(demoProfileKey, id);
+      if (demo && profile && !demoProfile) {
+        localStorage.setItem(savedLocalProfileKey, profile);
+        localStorage.setItem(savedLocalRecordingKey, recording ? 'on' : 'off');
+        localStorage.setItem(savedLocalAssistanceKey, assistance);
+      }
+      localStorage.setItem(profileKey, id);
       localStorage.setItem(demoKey, demo ? 'on' : 'off');
       setDemoProfile(demo);
-      setProfile(response.id);
-      setPracticeRecording(true);
-      cancelCorrections();
+      setProfile(id);
+      setPracticeRecording(!demo || localStorage.getItem(demoRecordingKey) !== 'off', demo);
+      if (demo) reset();
+      else cancelCorrections();
       setAssistance('suggest');
-      setStatus(demo ? 'Sample profile loaded with four simulated attempts.' : 'Local recording is enabled for practice.');
-      if (mode === 'progress') await loadProgress(response.id);
+      setStatus(demo ? 'Demo profile loaded with simulated practice and Bounce Keys calibration.' : 'Local recording is enabled for practice.');
+      if (mode === 'progress') await loadProgress(id);
     } catch {
       setStatus('Could not create a profile. You can still practice without recording.');
     } finally {
@@ -209,15 +326,42 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     }
   }
 
+  async function returnToLocalProfile() {
+    const previous = localStorage.getItem(savedLocalProfileKey);
+    if (!previous) return;
+    const previousAssistance = localStorage.getItem(savedLocalAssistanceKey);
+    setPracticeRecording(localStorage.getItem(savedLocalRecordingKey) !== 'off', false);
+    localStorage.removeItem(savedLocalProfileKey);
+    localStorage.removeItem(savedLocalRecordingKey);
+    localStorage.removeItem(savedLocalAssistanceKey);
+    localStorage.setItem(profileKey, previous);
+    localStorage.removeItem(demoKey);
+    reset();
+    setDemoProfile(false);
+    setProfile(previous);
+    setAssistance(previousAssistance === 'off' || previousAssistance === 'automatic'
+      ? previousAssistance : 'suggest');
+    setStatus('Local profile restored.');
+    if (mode === 'progress') await loadProgress(previous);
+  }
+
   async function remove() {
     if (!window.confirm('Delete this local profile and all saved practice history?')) return;
     setBusy(true);
     try {
       await api(`/${profile}`, 'DELETE');
+      clearScores(profile);
+      if (demoProfile) {
+        localStorage.removeItem(demoProfileKey);
+        localStorage.removeItem(demoRecordingKey);
+      }
+      if (demoProfile && localStorage.getItem(savedLocalProfileKey)) {
+        await returnToLocalProfile();
+        return;
+      }
       localStorage.removeItem(profileKey);
       localStorage.removeItem(recordingKey);
       localStorage.removeItem(demoKey);
-      clearScores(profile);
       setDemoProfile(false);
       setProfile('');
       setProgress(mergeHistory([], readScores('')));
@@ -231,8 +375,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     }
   }
 
-  function setPracticeRecording(value: boolean) {
-    localStorage.setItem(recordingKey, value ? 'on' : 'off');
+  function setPracticeRecording(value: boolean, forDemo = demoProfile) {
+    const preference = value ? 'on' : 'off';
+    localStorage.setItem(recordingKey, preference);
+    if (forDemo) localStorage.setItem(demoRecordingKey, preference);
     setRecording(value);
   }
 
@@ -262,6 +408,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   function pause() {
     cancelCorrections();
     record('boundary', 'pause');
+    boundary('pause');
     const activeMs = elapsed();
     timer.current = { start: 0, previous: activeMs };
     setLiveElapsed(activeMs);
@@ -296,6 +443,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       });
     }
     updateSpans(position, end, delta);
+    recordPhysicalEdit('correction', position, original, replacement, updated);
     put(updated);
     return true;
   }
@@ -328,6 +476,19 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       && before[before.length - trailing - 1] === value[value.length - trailing - 1]) trailing++;
     const right = before.length - trailing;
     const delta = value.length - before.length;
+    const inserted = value.slice(left, value.length - trailing);
+    // The caret disambiguates deleting/inserting a character in a run of equal glyphs.
+    const atTail = event.target.selectionEnd === value.length;
+    const inputType = native.inputType || 'input';
+    if (atTail && inputType === 'deleteContentBackward' && delta === -1 && value === before.slice(0, -1)) {
+      recordPhysicalEdit(inputType, value.length, before.slice(-1), '', value);
+    } else if (atTail && inputType === 'insertText' && delta > 0 && value.startsWith(before)) {
+      recordPhysicalEdit(inputType, before.length, '', value.slice(before.length), value);
+    } else {
+      recordPhysicalEdit(inputType, left, before.slice(left, right), inserted, value);
+    }
+    if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') boundary('paste');
+    if (inputType === 'insertCompositionText') boundary('composition');
     updateSpans(left, right, delta);
     setUndo(edits.current.at(-1));
     setCandidate(undefined);
@@ -373,23 +534,67 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       }
       return;
     }
+    if (completed.current || event.currentTarget.readOnly) return;
+    const { code, key, repeat } = event;
+    const stamp = performance.now();
+    const composingInput = event.nativeEvent.isComposing || composing.current;
+    const shortcut = event.ctrlKey || event.metaKey || event.altKey;
+    const eligible = !composingInput && !shortcut && key.length === 1 && printableCode.test(code);
+    const held = suppress && repeat && !composingInput && /^[a-z]$/i.test(key) && !shortcut;
+    if (!pilot && !repeat && (shortcut || composingInput || key === 'Dead' ||
+      (!eligible && key !== 'Shift'))) boundary('key-context', stamp);
+    if (!pilot && eligible && !repeat && mode === 'practice') practiceBounce.current ??= configuredBounce;
+    const settings = practiceBounce.current ?? configuredBounce;
+    const threshold = !pilot && eligible && !repeat && settings.enabled ? resolveThreshold(settings, code).ms : 0;
+    const bounced = !pilot && eligible && !repeat && bounceFilter.current.press(code, stamp, threshold);
+    // Record the down even when preventDefault means no input event follows.
+    if (!composingInput) {
+      recordPhysical({ kind: 'down', code: code || undefined, key: key.slice(0, 32), repeat, eligible,
+        decision: bounced ? 'bounce' : held ? 'held' : 'accepted',
+        threshold_ms: eligible && !repeat ? threshold : undefined,
+        at_end: event.currentTarget.selectionStart === event.currentTarget.value.length &&
+          event.currentTarget.selectionEnd === event.currentTarget.value.length,
+      }, stamp);
+    }
+    if (bounced) {
+      bounceStrikes.current.add(code);
+      if (mode === 'practice') setFiltered(count => count + 1);
+      event.preventDefault();
+      assisted.current = true;
+      return;
+    }
     if (!started && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.repeat && !event.nativeEvent.isComposing) {
       firstKey.current = { kind: 'down', key: event.key, ms: 0 };
     }
-    if (!event.nativeEvent.isComposing) record('down', event.key, event.repeat);
-    if (suppress && event.repeat && !event.nativeEvent.isComposing && !composing.current
-      && /^[a-z]$/i.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (!composingInput && !bounceStrikes.current.has(code)) record('down', key, repeat);
+    if (held) {
       event.preventDefault();
       assisted.current = true;
     }
+  }
+
+  function keyUp(event: KeyboardEvent<HTMLTextAreaElement>) {
+    firstKey.current = null;
+    if (event.nativeEvent.isComposing || composing.current) return;
+    const { code, key } = event;
+    const stamp = performance.now();
+    bounceFilter.current.release(code, stamp);
+    recordPhysical({ kind: 'up', key: key.slice(0, 32), code: code || undefined }, stamp);
+    if (!bounceStrikes.current.delete(code)) record('up', key);
   }
 
   async function saveAttempt(payload: SavedAttempt) {
     setBusy(true);
     setStatus('Saving attempt…');
     try {
-      const metrics = await api<Metrics>(`/${profile}/attempts`, 'POST', payload);
+      const { bounce, ...metrics } = await api<Metrics & { bounce?: BounceProfile }>(
+        `/${profile}/attempts`, 'POST', payload,
+      );
+      if (bounce) {
+        bounceRevision.current++;
+        setBounceSettings({ owner: profile, data: bounce });
+      }
       setSavedAttempt(undefined);
       setResult(metrics);
       setStatus('Attempt saved.');
@@ -452,6 +657,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       manual_corrections: corrections.current, assisted: assisted.current,
       assistance_actions: assistanceActions.current,
       timing_method: 'first_input', completion, finished_at_ms: finishedAt, events: [...events.current],
+      bounce_trace: { version: 1, session_id: bounceSession.current, events: [...physical.current],
+        truncated: traceTruncated.current, generation: activeBounce.generation },
     };
     setSavedAttempt(payload);
     void saveAttempt(payload);
@@ -528,7 +735,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
         </nav>}
       </header>
       <div className="workspace">
-        <section className="panel" aria-labelledby="workspace-title">
+        <div className="practice-column">
+          <section className="panel" aria-labelledby="workspace-title">
           <h2 id="workspace-title">{pilot ? 'Supervised usability pilot' : isPractice ? 'Typing practice' :
             mode === 'editor' ? 'Free typing' : 'Your progress'}</h2>
           {mode === 'progress' && demoProfile && <p className="muted">This profile includes simulated practice history.</p>}
@@ -583,12 +791,13 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
             <label htmlFor="typing">{isPractice ? 'Type the phrase above' : 'Your text'}</label>
             {isPractice && <p id="timing-help" className="muted setting-help">Timing starts when you type. Press Enter in the typing field when you’re ready to finish.</p>}
             <textarea id="typing" ref={field} value={text} onChange={change} onKeyDown={keyDown}
-              onKeyUp={event => {
-                firstKey.current = null;
-                if (!event.nativeEvent.isComposing) record('up', event.key);
+              onKeyUp={keyUp}
+              onBlur={() => { firstKey.current = null; record('boundary', 'blur'); boundary('blur'); }}
+              onCompositionStart={() => {
+                composing.current = true;
+                record('boundary', 'composition');
+                boundary('composition');
               }}
-              onBlur={() => { firstKey.current = null; record('boundary', 'blur'); }}
-              onCompositionStart={() => { composing.current = true; record('boundary', 'composition'); }}
               onCompositionEnd={event => {
                 composing.current = false;
                 recordTextEntry(event.currentTarget.value, 'insertCompositionText', false);
@@ -624,10 +833,15 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                 }}>{started ? 'Restart' : 'Skip phrase'}</button>}
               </>}
             </div>}
-            {result && <section aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} /></section>}
+            {result && <section aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} />
+              {filtered > 0 && <p>{filtered} {filtered === 1 ? 'press' : 'presses'} filtered by Bounce Keys.</p>}
+            </section>}
           </>}
           <p role="status" className="status">{status}</p>
-        </section>
+          </section>
+          {isPractice && !pilot && <BounceMap profile={result ? configuredBounce : activeBounce}
+            hasProfile={Boolean(profile)} recording={recording} />}
+        </div>
         {pilot ? <aside className="panel settings" aria-labelledby="pilot-title">
           <h2 id="pilot-title">Pilot session</h2>
           <p>{pilotDone ? 'Completed session' : `Phrase ${pilotIndex + 1} of ${plan.length}`}</p>
@@ -646,7 +860,25 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <p id="assistance-help" className="muted setting-help">Choose whether AdaType leaves words alone, offers suggestions, or applies high-confidence changes after a space. You can undo an applied change. Guest correction uses a general model. A profile can personalize it from your practice.</p>
           <label className="checkbox"><input type="checkbox" checked={suppress} aria-describedby="repeat-help"
             onChange={event => setSuppress(event.target.checked)} /> Ignore held-key repeats</label>
-          <p id="repeat-help" className="muted setting-help">Filters extra letters generated by holding down a key. Separate presses still work for double letters.</p>
+          <p id="repeat-help" className="muted setting-help">Filters extra letters generated by holding down a key.</p>
+          <label className="checkbox"><input type="checkbox" checked={configuredBounce.enabled} aria-describedby="bounce-help"
+            disabled={busy || (isPractice && started && !result)}
+            onChange={event => void changeBounce(event.target.checked ? 'enable' : 'disable')} /> Enable Bounce Keys</label>
+          <p id="bounce-help" className="muted setting-help">When enabled, filters quick separate presses of the same key. Recorded practice checks whether a different threshold helps.</p>
+          {profile && <details className="bounce-details">
+            <summary>Calibration details</summary>
+            <p>{configuredBounce.intentional} likely intentional and {configuredBounce.accidental} likely accidental repeat observations.
+              {' '}{Object.keys(configuredBounce.keys).length} keys have their own threshold.</p>
+            <p>{configuredBounce.likely_accidental_filtered} likely accidental repeats filtered in recorded practice.</p>
+            <p>{configuredBounce.personal_ms === null ? 'The global default applies until there is enough evidence.'
+              : 'Personal thresholds use your practice observations and are checked on later attempts.'}</p>
+            <div className="actions">
+              <button disabled={busy || (isPractice && started && !result)} onClick={() => void changeBounce('recalibrate')}>Recalibrate</button>
+              <button disabled={busy || (isPractice && started && !result)} onClick={() => {
+                if (window.confirm('Reset Bounce Keys thresholds and recorded calibration evidence?')) void changeBounce('reset');
+              }}>Reset personalization</button>
+            </div>
+          </details>}
           <label htmlFor="strategy">Next practice phrase</label>
           <select id="strategy" aria-describedby="strategy-help" value={strategy} onChange={event => setStrategy(event.target.value)}>
             <option value="adaptive">Adaptive practice</option><option value="fixed">Fixed practice</option>
@@ -657,14 +889,22 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <input id="avoid" aria-describedby="avoid-help" value={avoid} onChange={event => setAvoid([...new Set(event.target.value.toLowerCase().replace(/[^a-z]/g, ''))].join(''))} />
           <p id="avoid-help" className="muted setting-help">Exclude these letters from future prompts.</p>
           <div className="profile">
-            <h3>{demoProfile ? 'Sample profile' : 'Local profile'}</h3>
-            <p className="muted">{profile ? 'Saved practice summaries personalize your sessions. A copy of each new score also stays in this browser.' :
+            <h3>{demoProfile ? 'Demo profile' : 'Local profile'}</h3>
+            {demoProfile && <p className="muted">Includes simulated practice attempts for Bounce Keys calibration.</p>}
+            <p className="muted">{profile ? 'Recording saves practice summaries and physical key timing to your local profile. A copy of each new score also stays in this browser.' :
               'Guest practice can save scores in this browser. Enable a local profile for adaptive practice and personalized correction.'}</p>
             {profile ? <>
               <label className="checkbox"><input type="checkbox" checked={recording}
                 disabled={busy || (isPractice && started && !result)}
                 onChange={event => setPracticeRecording(event.target.checked)} /> Record practice and save results</label>
               <button disabled={busy || (isPractice && started && !result)} onClick={() => void remove()}>Delete profile</button>
+              <div className="actions">
+                {!demoProfile && <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
+                  onClick={() => void enable(true)}>Load demo profile</button>}
+                {demoProfile && localStorage.getItem(savedLocalProfileKey) &&
+                  <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
+                    onClick={() => void returnToLocalProfile()}>Return to local profile</button>}
+              </div>
             </> :
               <>
                 <label className="checkbox"><input type="checkbox" checked={guestRecording}
@@ -676,7 +916,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                   }} /> Save guest scores in this browser</label>
                 <div className="actions">
                   <button disabled={busy || (isPractice && started && !result)} onClick={() => void enable()}>Enable local profile</button>
-                  <button disabled={busy || (isPractice && started && !result)} onClick={() => void enable(true)}>Load sample profile</button>
+                  <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
+                    onClick={() => void enable(true)}>Load demo profile</button>
                 </div>
               </>}
             {mode === 'progress' && readScores('').length > 0 && <button className="clear-scores" disabled={busy} onClick={() => {

@@ -80,3 +80,37 @@ def simulate(target, profile, seed, alternative=False):
     return {"target": target, "typed": typed, "injected": injected, "events": events,
             "observations": observations, "alignment": align(target, typed)[1],
             "elapsed_ms": max(clock, events[-1]["ms"] if events else 0)}
+
+
+def demo_bounce_attempts(target):
+    """Construct practice traces with deliberate doubles and distinct bounce gaps."""
+    extra_gaps = {0: 85, target.index("l"): 65, target.index("r"): 40}
+    for attempt in range(15):
+        events, trace = [], []
+        typed = ""
+        clock = 0
+
+        def stroke(key, gap):
+            nonlocal clock, typed
+            clock += gap
+            code = "Space" if key == " " else "Key" + key.upper()
+            events.append({"kind": "down", "key": key, "ms": clock})
+            trace.append(events[-1] | {
+                "code": code, "eligible": True, "at_end": True, "decision": "accepted", "threshold_ms": 0,
+            })
+            start = len(typed)
+            typed += key
+            trace.append({"kind": "edit", "key": "insertText", "ms": clock + 1,
+                          "edit": {"start": start, "removed": "", "inserted": key, "after": typed}})
+            clock += 55
+            events.append({"kind": "up", "key": key, "ms": clock})
+            trace.append(events[-1] | {"code": code})
+
+        for index, key in enumerate(target):
+            # A deliberate OO is faster than the staged T/L bounces, so
+            # extending the global window would block intentional input.
+            gap = 53 if key == "o" and index and target[index - 1] == "o" else 125
+            stroke(key, gap + attempt % 3)
+            if index in extra_gaps:
+                stroke(key, extra_gaps[index] + attempt % 3)
+        yield typed, clock - events[0]["ms"], events, trace

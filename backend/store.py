@@ -16,6 +16,18 @@ CREATE TABLE IF NOT EXISTS attempts (
     PRIMARY KEY (profile_id, id)
 );
 CREATE INDEX IF NOT EXISTS attempts_profile ON attempts(profile_id);
+CREATE TABLE IF NOT EXISTS bounce_profiles (
+    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bounce_attempts (
+    profile_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    trace TEXT NOT NULL,
+    observations TEXT NOT NULL,
+    PRIMARY KEY (profile_id, attempt_id),
+    FOREIGN KEY (profile_id, attempt_id) REFERENCES attempts(profile_id, id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS feedback (
     profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     id TEXT NOT NULL,

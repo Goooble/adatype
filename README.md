@@ -1,6 +1,6 @@
 # AdaType
 
-AdaType is a local research prototype for physical-keyboard users with limited hand or finger motor control. It offers untimed calibration, adaptive practice, optional correction and held-key repeat filtering, and progress against your own baseline. The browser also includes a free-typing workspace.
+AdaType is a local research prototype for physical-keyboard users with limited hand or finger motor control. It offers untimed calibration, adaptive practice, optional word correction, separate filtering for Bounce Keys and held-key repeats, and progress against your own baseline. The browser also includes a free-typing workspace.
 
 ## Run locally
 
@@ -26,9 +26,11 @@ Open the app or the API docs. Set `ADATYPE_API_URL` when starting Vite if the AP
 
 Practice timing starts on your first text entry. Press **Enter** in the practice field to finish whenever you are ready. AdaType scores the submitted text. Word correction checks completed words after a space. Paused time is excluded from WPM. Pasted attempts show accuracy only and are excluded from practice history.
 
-Guest practice saves scores in this browser unless you turn off **Save guest scores in this browser**. With profile recording enabled, AdaType saves a browser copy of each score and sends the practice attempt to the local API. The API stores derived statistics and scores. The browser copy contains metrics only and remains available if profile saving fails. **Progress** shows the latest and recent results for assisted and unassisted practice, marks where each score was saved, and exports a scores-only CSV. Use **Clear guest scores** in Progress to remove the browser’s guest history.
+Guest practice saves scores in this browser unless you turn off **Save guest scores in this browser**. With profile recording enabled, AdaType sends the practice attempt to the local API and saves a browser copy of the score. The local profile stores scores, derived statistics, and the prompt, key events, and text edits used for Bounce Keys calibration. The browser copy contains metrics only and remains available if profile saving fails. **Progress** shows the latest and recent results for assisted and unassisted practice, marks where each score was saved, and exports a scores-only CSV. Use **Clear guest scores** in Progress to remove the browser’s guest history.
 
-In **Free typing**, the text remains in browser memory and the local API receives the current and preceding words when correction is enabled. Deleting a profile removes its attempts, feedback, and cached scores for that profile.
+In **Free typing**, Bounce Keys runs in the browser and the local API receives the current and preceding words when correction is enabled. Deleting a profile removes its attempts, feedback, Bounce Keys data, and cached scores.
+
+See [Bounce Keys](debounce.md) for the keyboard map, threshold policy, published evidence, and replay results.
 
 ## Research workflow
 
@@ -79,6 +81,8 @@ PATH="$PWD/backend/.venv/bin:$PATH" MPLBACKEND=module://matplotlib_inline.backen
 The [audit notebook](research/WEEKS_3_4_AUDIT.ipynb) reproduces metrics from exported predictions and walks through the simulator, raw trial fields, labels, features, and split checks. Predictions, executed notebook outputs, and trial-level audit files are written to `data/processed/verification/`.
 
 ## Motor-first simulator and models
+
+The [motor-first v2 research workflow](analysis/MOTOR_V2.md) adds real event replay, empirical simulator validation, and separate offline assistance comparisons. The commands below reproduce the frozen v1 experiments.
 
 The motor-first experiment uses the locally acquired Mendeley and neuroQWERTY archives. Run from the repository root with the research dependencies installed. All four stages run on CPU.
 

@@ -1,0 +1,202 @@
+{
+  "categories": {
+    "device_repeat_and_bounce": "Explicit stress assumptions; no verified hardware labels",
+    "errors_and_repairs": "Inferred from unique alignments and anchored repair episodes",
+    "hold_and_gap_blocks": "Direct measured or interpolated paired timing on Online English",
+    "same_key": "Inferred intentional proxy from surviving target doubles",
+    "user_response_and_learning": "Outside empirical simulator"
+  },
+  "details": {
+    "diagnostics": {
+      "associations": {
+        "fit_and_development": {
+          "control": {
+            "gap": {
+              "development_conditioned_brier": 0.0032578668101927743,
+              "development_gain": -2.8852988155896736e-07,
+              "development_participants": 24,
+              "development_pooled_brier": 0.0032575782803112153,
+              "fit_error_count": 125,
+              "passes_screen": false,
+              "qualified_bins": 1,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "hold": {
+              "development_conditioned_brier": 0.0032252276177122067,
+              "development_gain": 1.0465735591569728e-07,
+              "development_participants": 24,
+              "development_pooled_brier": 0.0032253322750681224,
+              "fit_error_count": 125,
+              "passes_screen": true,
+              "qualified_bins": 2,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "key": {
+              "development_conditioned_brier": 0.006417229291874788,
+              "development_gain": 6.43709838626938e-08,
+              "development_participants": 24,
+              "development_pooled_brier": 0.006417293662858651,
+              "fit_error_count": 350,
+              "passes_screen": true,
+              "qualified_bins": 2,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "speed": {
+              "development_conditioned_brier": 0.006417886806463803,
+              "development_gain": -5.931436051521966e-07,
+              "development_participants": 24,
+              "development_pooled_brier": 0.006417293662858651,
+              "fit_error_count": 350,
+              "passes_screen": false,
+              "qualified_bins": 4,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "transition": {
+              "development_conditioned_brier": 0.006479825452680959,
+              "development_gain": 0.0,
+              "development_participants": 24,
+              "development_pooled_brier": 0.006479825452680959,
+              "fit_error_count": 349,
+              "passes_screen": false,
+              "qualified_bins": 0,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            }
+          },
+          "parkinsons": {
+            "gap": {
+              "development_conditioned_brier": 0.006600372111770667,
+              "development_gain": 3.7258312675560873e-06,
+              "development_participants": 17,
+              "development_pooled_brier": 0.006604097943038223,
+              "fit_error_count": 101,
+              "passes_screen": true,
+              "qualified_bins": 1,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "hold": {
+              "development_conditioned_brier": 0.006524488429366714,
+              "development_gain": 0.0,
+              "development_participants": 17,
+              "development_pooled_brier": 0.006524488429366714,
+              "fit_error_count": 101,
+              "passes_screen": false,
+              "qualified_bins": 0,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "key": {
+              "development_conditioned_brier": 0.01321701438484293,
+              "development_gain": 1.973983313379238e-06,
+              "development_participants": 17,
+              "development_pooled_brier": 0.013218988368156308,
+              "fit_error_count": 341,
+              "passes_screen": true,
+              "qualified_bins": 2,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "speed": {
+              "development_conditioned_brier": 0.013219197294376508,
+              "development_gain": -2.089262201993014e-07,
+              "development_participants": 17,
+              "development_pooled_brier": 0.013218988368156308,
+              "fit_error_count": 341,
+              "passes_screen": false,
+              "qualified_bins": 2,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            },
+            "transition": {
+              "development_conditioned_brier": 0.013364432184539555,
+              "development_gain": 0.0,
+              "development_participants": 17,
+              "development_pooled_brier": 0.013364432184539555,
+              "fit_error_count": 340,
+              "passes_screen": false,
+              "qualified_bins": 0,
+              "selected": false,
+              "selection_note": "Exploratory screen. v2 does not make causal timing dependencies from post-keyup or between-person observational associations."
+            }
+          }
+        },
+        "substitution_distance_development": {
+          "control": {
+            "adjacent": 11,
+            "nonadjacent": 9
+          },
+          "parkinsons": {
+            "adjacent": 13,
+            "nonadjacent": 9
+          }
+        },
+        "substitution_distance_fit": {
+          "control": {
+            "adjacent": 32,
+            "nonadjacent": 29
+          },
+          "parkinsons": {
+            "adjacent": 34,
+            "nonadjacent": 28
+          }
+        }
+      },
+      "clustering": {
+        "control": {
+          "development_adjacent_error_rate": 0.0,
+          "development_people": 22,
+          "fit_adjacent_error_pairs": 6,
+          "fit_independent_rate": 0.009269575599518964,
+          "fit_people_with_adjacent_errors": 4,
+          "fit_same_opportunity_rate": 0.006845238095238095,
+          "fit_support_gate": false,
+          "selected": "independent"
+        },
+        "parkinsons": {
+          "development_adjacent_error_rate": 0.02606060606060606,
+          "development_people": 15,
+          "fit_adjacent_error_pairs": 4,
+          "fit_independent_rate": 0.012708254762849596,
+          "fit_people_with_adjacent_errors": 3,
+          "fit_same_opportunity_rate": 0.006548577563070317,
+          "fit_support_gate": false,
+          "selected": "independent"
+        }
+      },
+      "cohort_fit": {
+        "control": {
+          "error_count": 352,
+          "observed_repair_count": 216,
+          "opportunities": 44606,
+          "participants": 78,
+          "rate": 0.00886420991086872,
+          "repair_rate": 0.6198484311387538,
+          "same_key_proxy_participants": 78,
+          "timing_donor_participants": 78,
+          "verified_attempts": 828
+        },
+        "parkinsons": {
+          "error_count": 341,
+          "observed_repair_count": 197,
+          "opportunities": 31222,
+          "participants": 60,
+          "rate": 0.012326013664657458,
+          "repair_rate": 0.6456673965132612,
+          "same_key_proxy_participants": 59,
+          "timing_donor_participants": 60,
+          "verified_attempts": 636
+        }
+      }
+    }
+  },
+  "donor_count": 138,
+  "heldout_seen_during_fit": false,
+  "source": "CoNLL_2020_Online_English.csv",
+  "source_interpolated": true,
+  "source_sha256": "db2166b5211b359c0bea4fb3057d8a41fecfbc98057fdc23c2f8fbe946984403"
+}

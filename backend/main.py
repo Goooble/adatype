@@ -7,9 +7,10 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+import bounce
 from phrases import PRACTICE_PHRASES
 from practice import practice_stats, recommend
-from simulator import profiles, simulate
+from simulator import demo_bounce_attempts, profiles, simulate
 from store import database, history
 from typing_model import align, correction, metrics, research_artifacts, summarize
 
@@ -25,6 +26,50 @@ class Event(BaseModel):
     repeat: bool = False
 
 
+class PhysicalEdit(BaseModel):
+    start: int = Field(ge=0, le=480)
+    removed: str = Field(max_length=480)
+    inserted: str = Field(max_length=480)
+    after: str = Field(max_length=480)
+
+
+class PhysicalEvent(Event):
+    code: str | None = Field(default=None, max_length=32, pattern=r"^[A-Za-z0-9]+$")
+    eligible: bool = False
+    decision: Literal["accepted", "bounce", "held"] | None = None
+    threshold_ms: int | None = Field(default=None, ge=0, le=1000)
+    at_end: bool = False
+    edit: PhysicalEdit | None = None
+
+    @model_validator(mode="after")
+    def valid_physical_event(self):
+        if self.kind == "edit" and self.edit is None:
+            raise ValueError("Physical edit details are required")
+        if self.eligible and (not self.code or len(self.key) != 1):
+            raise ValueError("Eligible physical keys must identify a printable stroke")
+        if self.decision == "bounce" and (self.kind != "down" or not self.eligible or self.repeat):
+            raise ValueError("Bounce Keys requires a separate printable keypress")
+        return self
+
+
+class BounceTrace(BaseModel):
+    version: Literal[1]
+    session_id: UUID
+    generation: int = Field(default=0, ge=0)
+    events: list[PhysicalEvent] = Field(max_length=4000)
+    truncated: bool = False
+
+    @model_validator(mode="after")
+    def ordered_events(self):
+        if any(a.ms > b.ms for a, b in zip(self.events, self.events[1:])):
+            raise ValueError("Physical event timestamps must be monotonic")
+        return self
+
+
+class BounceSettings(BaseModel):
+    action: Literal["enable", "disable", "reset", "recalibrate"]
+
+
 class Attempt(BaseModel):
     id: UUID
     phrase_id: int = Field(ge=0, lt=len(PRACTICE_PHRASES))
@@ -38,6 +83,7 @@ class Attempt(BaseModel):
     completion: Literal["automatic", "manual"] | None = None
     finished_at_ms: int | None = Field(default=None, ge=0, le=8_640_000_000_000_000)
     events: list[Event] = Field(default_factory=list, max_length=4000)
+    bounce_trace: BounceTrace | None = None
 
     @model_validator(mode="after")
     def ordered_events(self):
@@ -88,6 +134,7 @@ def create_profile(demo: bool = False):
                     "practice": practice_stats(target, typed, trial["events"], 0),
                 })))
             connection.executemany("INSERT INTO attempts VALUES (?, ?, ?)", samples)
+            seed_demo_bounce(connection, profile)
     return {"id": profile}
 
 
@@ -110,33 +157,98 @@ def exercise(profile: UUID, strategy: Literal["fixed", "weak", "adaptive"] = "ad
     return recommendation
 
 
+@app.get(PROFILE + "/bounce-keys/defaults")
+def bounce_defaults():
+    return bounce.snapshot(bounce.new_state())
+
+
+@app.get(PROFILE + "/{profile}/bounce-keys")
+def bounce_settings(profile: UUID):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        return bounce.snapshot(bounce.load_state(connection, str(profile)))
+
+
+@app.put(PROFILE + "/{profile}/bounce-keys")
+def change_bounce_settings(profile: UUID, settings: BounceSettings):
+    profile_id = str(profile)
+    with database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        require_profile(connection, profile_id)
+        state = bounce.load_state(connection, profile_id)
+        if settings.action == "recalibrate":
+            bounce.check_profile(connection, profile_id, state)
+        else:
+            if settings.action == "reset":
+                connection.execute("DELETE FROM bounce_attempts WHERE profile_id = ?", (profile_id,))
+                state = bounce.new_state() | {"enabled": state["enabled"], "generation": state["generation"] + 1}
+            else:
+                state["enabled"] = settings.action == "enable"
+            bounce.save_state(connection, profile_id, state)
+        return bounce.snapshot(state)
+
+
 @app.post(PROFILE + "/{profile}/attempts")
 def submit_attempt(profile: UUID, attempt: Attempt):
     profile_id = str(profile)
     with database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         require_profile(connection, profile_id)
+        attempt_id = str(attempt.id)
         existing = connection.execute("SELECT payload FROM attempts WHERE profile_id = ? AND id = ?",
-                                      (profile_id, str(attempt.id))).fetchone()
+                                      (profile_id, attempt_id)).fetchone()
         if existing:
-            return json.loads(existing["payload"])["metrics"]
-        target = PRACTICE_PHRASES[attempt.phrase_id]
-        events = [event.model_dump() for event in attempt.events]
-        result = metrics(target, attempt.final, attempt.elapsed_ms, attempt.manual_corrections)
-        learn_from_text = not any(event["kind"] == "boundary" and event["key"] in {"paste", "composition"}
-                                  for event in events)
-        payload = {
-            "phrase_id": attempt.phrase_id, "assisted": attempt.assisted,
-            "timing_method": attempt.timing_method,
-            "completion": attempt.completion,
-            "finished_at_ms": attempt.finished_at_ms if attempt.finished_at_ms is not None else time_ns() // 1_000_000,
-            "metrics": result, "stats": summarize(target if learn_from_text else "", attempt.raw if learn_from_text else "", events),
-            "practice": practice_stats(target, attempt.raw, events, attempt.manual_corrections,
-                                       attempt.assistance_actions),
-        }
-        connection.execute("INSERT INTO attempts VALUES (?, ?, ?)",
-                           (profile_id, str(attempt.id), json.dumps(payload)))
+            payload = json.loads(existing["payload"])
+            result = payload["metrics"]
+            if payload.get("bounce"):
+                result["bounce"] = bounce.snapshot(bounce.load_state(connection, profile_id))
+            return result
+        return store_attempt(connection, profile_id, attempt)
+
+
+def store_attempt(connection, profile_id, attempt, *, simulated=False):
+    attempt_id = str(attempt.id)
+    target = PRACTICE_PHRASES[attempt.phrase_id]
+    events = [event.model_dump() for event in attempt.events]
+    result = metrics(target, attempt.final, attempt.elapsed_ms, attempt.manual_corrections)
+    learn_from_text = not any(event["kind"] == "boundary" and event["key"] in {"paste", "composition"}
+                              for event in events)
+    payload = {
+        "phrase_id": attempt.phrase_id, "assisted": attempt.assisted,
+        "timing_method": "simulated" if simulated else attempt.timing_method,
+        "completion": attempt.completion,
+        "finished_at_ms": None if simulated else (
+            attempt.finished_at_ms if attempt.finished_at_ms is not None else time_ns() // 1_000_000
+        ),
+        "metrics": result, "stats": summarize(target if learn_from_text else "", attempt.raw if learn_from_text else "", events),
+        "practice": practice_stats(target, attempt.raw, events, attempt.manual_corrections,
+                                   attempt.assistance_actions),
+    }
+    if attempt.bounce_trace is not None:
+        payload["bounce"] = True
+    connection.execute("INSERT INTO attempts VALUES (?, ?, ?)",
+                       (profile_id, attempt_id, json.dumps(payload)))
+    if attempt.bounce_trace is not None:
+        result["bounce"] = bounce.record_attempt(
+            connection, profile_id, attempt_id, attempt.phrase_id, target,
+            attempt.bounce_trace.model_dump(mode="json"),
+        )
     return result
+
+
+def seed_demo_bounce(connection, profile_id):
+    # This prompt contains intentional TT, LL and OO and isolated T, L and R.
+    phrase_id = 8
+    session = uuid4()
+    for typed, duration, events, trace in demo_bounce_attempts(PRACTICE_PHRASES[phrase_id]):
+        store_attempt(connection, profile_id, Attempt(
+            id=uuid4(), phrase_id=phrase_id, raw=typed, final=typed, elapsed_ms=duration,
+            manual_corrections=0, assisted=False,
+            bounce_trace={"version": 1, "session_id": session, "events": trace}, events=events,
+        ), simulated=True)
+    state = bounce.load_state(connection, profile_id)
+    state["enabled"] = True
+    bounce.save_state(connection, profile_id, state)
 
 
 @app.get(PROFILE + "/{profile}/progress")
