@@ -202,7 +202,13 @@ def propose(word, previous="", state=None):
     net = state["fixes"].get(typed, {}).get(candidates[best], 0)
     if net <= -REJECT_SUPPRESS:
         return None
-    return {"replacement": restore_case(word, candidates[best]),
+    # Keep alternatives that beat the typed word and are close to the leading correction.
+    alternatives = [
+        restore_case(word, candidates[index]) for index in order[1:]
+        if index != 0 and probs[index] > probs[0] and probs[index] >= probs[best] / 3
+        and state["fixes"].get(typed, {}).get(candidates[index], 0) > -REJECT_SUPPRESS
+    ][:2]
+    return {"replacement": restore_case(word, candidates[best]), "alternatives": alternatives,
             "margin": round(probs[best] - probs[order[1]], 3),
             "automatic": probs[best] >= settings["tau_auto"] and net > -REJECT_NO_AUTO,
             "probability": round(probs[best], 3)}

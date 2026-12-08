@@ -8,7 +8,7 @@ export type Progress = Metrics & {
   timing_method?: 'first_input' | 'simulated' | null;
   completion?: Completion | null;
 };
-export type Proposal = { replacement: string; automatic: boolean; margin: number };
+export type Proposal = { replacement: string; automatic: boolean; margin: number; alternatives?: string[] };
 export type KeyEvent = { kind: 'down' | 'up' | 'edit' | 'boundary'; key: string; ms: number; repeat?: boolean };
 
 export class ApiError extends Error {

@@ -1,5 +1,5 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, api } from './api';
 import type { Completion, Exercise, KeyEvent, Metrics, Progress, Proposal } from './api';
@@ -11,10 +11,10 @@ import type { HistoryEntry } from './history';
 import { localMetrics } from './practice';
 import { pilotCode, pilotCsv, pilotPlan } from './pilot';
 import type { PilotOrder, PilotScore } from './pilot';
+import { readTypingArea, selectTypingArea, TypingArea, writeTypingArea } from './TypingArea';
 import './styles.css';
 
 type Mode = 'practice' | 'editor' | 'progress';
-type Assistance = 'off' | 'suggest' | 'automatic';
 type SavedAttempt = {
   id: string;
   phrase_id: number;
@@ -32,6 +32,21 @@ type SavedAttempt = {
 };
 type WordSpan = { id: string; position: number; word: string };
 type Edit = WordSpan & { replacement: string };
+type CorrectionWord = Omit<WordSpan, 'id'> & { previous: string };
+type Suggestion = CorrectionWord & { replacements: string[]; selected: number; id: string };
+
+function wordBefore(value: string, end: number): CorrectionWord | undefined {
+  if (/[A-Za-z]/.test(value.charAt(end))) return;
+  const word = value.slice(0, end).match(/[A-Za-z]+$/)?.[0];
+  if (!word || word.length < 2 || word.length > 24) return;
+  const position = end - word.length;
+  const previous = value.slice(0, position).trimEnd().match(/[A-Za-z]+$/)?.[0] ?? '';
+  return { position, word, previous: previous.length <= 24 ? previous : '' };
+}
+
+function sameWord(first: CorrectionWord, second: CorrectionWord) {
+  return first.word === second.word && first.position === second.position && first.previous === second.previous;
+}
 
 function shiftSpans<T extends WordSpan>(spans: T[], left: number, right: number, delta: number,
   width: (span: T) => number): T[] {
@@ -42,6 +57,7 @@ function shiftSpans<T extends WordSpan>(spans: T[], left: number, right: number,
   });
 }
 
+const practiceTextLimit = 240;
 const profileKey = 'adatype-profile';
 const recordingKey = 'adatype-recording';
 const demoKey = 'adatype-demo';
@@ -49,7 +65,7 @@ const demoProfileKey = 'adatype-demo-profile';
 const demoRecordingKey = 'adatype-demo-recording';
 const savedLocalProfileKey = 'adatype-before-demo-profile';
 const savedLocalRecordingKey = 'adatype-before-demo-recording';
-const savedLocalAssistanceKey = 'adatype-before-demo-assistance';
+const autocorrectKey = 'adatype-autocorrect';
 const guestRecordingKey = 'adatype-guest-scores';
 const guestBounceKey = 'adatype-guest-bounce';
 const starter: Exercise[] = [
@@ -82,7 +98,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [liveElapsed, setLiveElapsed] = useState(0);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [assistance, setAssistance] = useState<Assistance>(() => !pilot && localStorage.getItem(profileKey) ? 'suggest' : 'off');
+  const [autocorrect, setAutocorrect] = useState(() =>
+    (localStorage.getItem(autocorrectKey) ?? (profile ? 'on' : 'off')) === 'on');
+  const correctionEnabled = pilot ? plan[pilotIndex]?.condition === 'suggest' : autocorrect;
   const [suppress, setSuppress] = useState(false);
   const [guestBounceEnabled, setGuestBounceEnabled] = useState(() => localStorage.getItem(guestBounceKey) === 'on');
   const [bounceSettings, setBounceSettings] = useState({ owner: '', data: initialBounce });
@@ -93,7 +111,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [savedAttempt, setSavedAttempt] = useState<SavedAttempt>();
   const [pasted, setPasted] = useState(false);
   const [progress, setProgress] = useState<HistoryEntry[]>([]);
-  const [candidate, setCandidate] = useState<Edit>();
+  const [candidate, setCandidate] = useState<Suggestion>();
   const [undo, setUndo] = useState<Edit>();
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -103,14 +121,19 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const events = useRef<KeyEvent[]>([]);
   const edits = useRef<Edit[]>([]);
   const pending = useRef<WordSpan[]>([]);
+  const completingWords = useRef(new Set<Promise<void>>());
   const assisted = useRef(false);
   const timer = useRef({ start: 0, previous: 0 });
   const firstKey = useRef<KeyEvent | null>(null);
   const completed = useRef(false);
+  const finishing = useRef(false);
   const usedPaste = useRef(false);
   const nextButton = useRef<HTMLButtonElement>(null);
   const attempt = useRef(crypto.randomUUID());
-  const field = useRef<HTMLTextAreaElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  const previewTimer = useRef<number | undefined>(undefined);
+  const previewRevision = useRef(0);
+  const activePreview = useRef<{ word: CorrectionWord; result: Promise<Proposal | null> } | undefined>(undefined);
   const current = useRef('');
   const inputEpoch = useRef(0);
   const composing = useRef(false);
@@ -126,6 +149,19 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const loadedBounce = bounceSettings.owner === profile ? bounceSettings.data : initialBounce;
   const configuredBounce = profile ? loadedBounce : { ...loadedBounce, enabled: guestBounceEnabled };
   const activeBounce = mode === 'practice' ? practiceBounce.current ?? configuredBounce : configuredBounce;
+
+  useEffect(() => {
+    if (!pilot) localStorage.setItem(autocorrectKey, autocorrect ? 'on' : 'off');
+  }, [autocorrect, pilot]);
+
+  useEffect(() => {
+    if (!candidate) return;
+    const selectionChanged = () => {
+      if (!suggestionIsCurrent(candidate)) closeSuggestions();
+    };
+    document.addEventListener('selectionchange', selectionChanged);
+    return () => document.removeEventListener('selectionchange', selectionChanged);
+  }, [candidate]);
 
   useEffect(() => {
     if (pilot) return;
@@ -222,6 +258,15 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   function cancelCorrections() {
     inputEpoch.current++;
     pending.current = [];
+    completingWords.current.clear();
+    activePreview.current = undefined;
+    closeSuggestions();
+  }
+
+  function closeSuggestions() {
+    window.clearTimeout(previewTimer.current);
+    previewRevision.current++;
+    setCandidate(undefined);
   }
 
   function put(value: string) {
@@ -256,7 +301,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     setStarted(false);
     setPaused(false);
     setResult(undefined);
-    setCandidate(undefined);
     setUndo(undefined);
   }
 
@@ -307,7 +351,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       if (demo && profile && !demoProfile) {
         localStorage.setItem(savedLocalProfileKey, profile);
         localStorage.setItem(savedLocalRecordingKey, recording ? 'on' : 'off');
-        localStorage.setItem(savedLocalAssistanceKey, assistance);
       }
       localStorage.setItem(profileKey, id);
       localStorage.setItem(demoKey, demo ? 'on' : 'off');
@@ -316,7 +359,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setPracticeRecording(!demo || localStorage.getItem(demoRecordingKey) !== 'off', demo);
       if (demo) reset();
       else cancelCorrections();
-      setAssistance('suggest');
       setStatus(demo ? 'Demo profile loaded with simulated practice and Bounce Keys calibration.' : 'Local recording is enabled for practice.');
       if (mode === 'progress') await loadProgress(id);
     } catch {
@@ -329,18 +371,14 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   async function returnToLocalProfile() {
     const previous = localStorage.getItem(savedLocalProfileKey);
     if (!previous) return;
-    const previousAssistance = localStorage.getItem(savedLocalAssistanceKey);
     setPracticeRecording(localStorage.getItem(savedLocalRecordingKey) !== 'off', false);
     localStorage.removeItem(savedLocalProfileKey);
     localStorage.removeItem(savedLocalRecordingKey);
-    localStorage.removeItem(savedLocalAssistanceKey);
     localStorage.setItem(profileKey, previous);
     localStorage.removeItem(demoKey);
     reset();
     setDemoProfile(false);
     setProfile(previous);
-    setAssistance(previousAssistance === 'off' || previousAssistance === 'automatic'
-      ? previousAssistance : 'suggest');
     setStatus('Local profile restored.');
     if (mode === 'progress') await loadProgress(previous);
   }
@@ -366,7 +404,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setProfile('');
       setProgress(mergeHistory([], readScores('')));
       cancelCorrections();
-      setAssistance('off');
       setStatus('Local profile deleted.');
     } catch {
       setStatus('The profile could not be deleted. Try again when the API is available.');
@@ -412,7 +449,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     const activeMs = elapsed();
     timer.current = { start: 0, previous: activeMs };
     setLiveElapsed(activeMs);
-    setCandidate(undefined);
     setPaused(true);
   }
 
@@ -428,58 +464,149 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     pending.current = shiftSpans(pending.current, left, right, delta, edit => edit.word.length);
   }
 
-  function replaceWord(position: number, original: string, replacement: string) {
+  function replaceWord(position: number, original: string, replacement: string, space = '') {
     const value = current.current;
     const end = position + original.length;
     if (value.slice(position, end) !== original) return false;
-    const delta = replacement.length - original.length;
-    const updated = value.slice(0, position) + replacement + value.slice(end);
+    const inserted = replacement + space;
+    const delta = inserted.length - original.length;
+    const updated = value.slice(0, position) + inserted + value.slice(end);
+    if (mode === 'practice' && updated.length > practiceTextLimit) return false;
     const input = field.current;
-    if (input && document.activeElement === input) {
-      const adjust = (index: number) => index >= end ? index + delta : Math.min(index, position + replacement.length);
-      const selection = [adjust(input.selectionStart), adjust(input.selectionEnd)] as const;
-      requestAnimationFrame(() => {
-        if (document.activeElement === input && current.current === updated) input.setSelectionRange(...selection);
-      });
+    const selection = input && document.activeElement === input ? readTypingArea(input) : undefined;
+    if (input) {
+      writeTypingArea(input, updated);
+      if (selection) {
+        const adjust = (index: number) => index >= end ? index + delta : Math.min(index, position + replacement.length);
+        selectTypingArea(input, adjust(selection.start), adjust(selection.end));
+      }
     }
     updateSpans(position, end, delta);
-    recordPhysicalEdit('correction', position, original, replacement, updated);
+    recordPhysicalEdit('correction', position, original, inserted, updated);
     put(updated);
     return true;
   }
 
-  function apply(edit: Edit) {
-    if (!replaceWord(edit.position, edit.word, edit.replacement)) return;
+  function apply(edit: Edit, appendSpace = false) {
+    if (!replaceWord(edit.position, edit.word, edit.replacement, appendSpace ? ' ' : '')) return;
     edits.current.push(edit);
     assistanceActions.current++;
     assisted.current = true;
-    setCandidate(undefined);
+    closeSuggestions();
     setUndo(edit);
     reportFeedback(edit, true);
+  }
+
+  function chooseSuggestion(index: number) {
+    if (!candidate || !suggestionIsCurrent(candidate)) return;
+    const { id, position, word, replacements } = candidate;
+    const replacement = replacements[index];
+    const atEnd = position + word.length === current.current.length;
+    const appendSpace = atEnd && (mode !== 'practice' || position + replacement.length < practiceTextLimit);
+    apply({ id, position, word, replacement }, appendSpace);
   }
 
   function undoCorrection(edit: Edit) {
     if (!replaceWord(edit.position, edit.replacement, edit.word)) return;
     corrections.current++;
+    closeSuggestions();
     setUndo(edits.current.at(-1));
     reportFeedback(edit, false);
   }
 
-  function change(event: ChangeEvent<HTMLTextAreaElement>) {
+  function suggestionIsCurrent(word: CorrectionWord) {
+    const editor = field.current;
+    if (!editor || document.activeElement !== editor || composing.current) return false;
+    const { start, end } = readTypingArea(editor);
+    const active = start === end && wordBefore(current.current, end);
+    return Boolean(active && sameWord(word, active));
+  }
+
+  function requestCorrection(word: CorrectionWord) {
+    if (activePreview.current && sameWord(activePreview.current.word, word)) return activePreview.current.result;
+    const epoch = inputEpoch.current;
+    const result = api<Proposal | null>(profile ? `/${profile}/correction` : '/correction', 'POST', {
+      word: word.word, previous: word.previous,
+    }).catch(() => {
+      if (epoch === inputEpoch.current) {
+        correctionUnavailable.current = true;
+        setStatus('Suggestions are unavailable. Your text is still here.');
+      }
+      return null;
+    });
+    activePreview.current = { word, result };
+    return result;
+  }
+
+  function previewCurrentWord() {
+    const editor = field.current;
+    if (!correctionEnabled || !editor || composing.current || document.activeElement !== editor) return;
+    const { start, end } = readTypingArea(editor);
+    const word = start === end && wordBefore(current.current, end);
+    if (!word) return;
+    const revision = previewRevision.current;
+    previewTimer.current = window.setTimeout(async () => {
+      if (revision !== previewRevision.current || !suggestionIsCurrent(word)) return;
+      const proposal = await requestCorrection(word);
+      if (!proposal || (proposal.automatic && !pilot)
+        || revision !== previewRevision.current || !suggestionIsCurrent(word)) return;
+      const replacements = [proposal.replacement, ...(proposal.alternatives ?? [])].filter(replacement =>
+        mode !== 'practice' || current.current.length - word.word.length + replacement.length <= practiceTextLimit);
+      if (replacements.length) setCandidate({ ...word, id: crypto.randomUUID(), selected: 0, replacements });
+    }, 140);
+  }
+
+  function correctCompletedWord(word: CorrectionWord, finalWord = false) {
+    const id = crypto.randomUUID();
+    pending.current.push({ ...word, id });
+    const task = requestCorrection(word).then(proposal => {
+      const span = pending.current.find(item => item.id === id);
+      if (!span || !proposal?.automatic) return;
+      const end = span.position + span.word.length;
+      const observed = wordBefore(current.current, end);
+      if ((!finalWord && !current.current.charAt(end)) || observed?.position !== span.position
+        || observed.word !== span.word) return;
+      if (composing.current) return;
+      apply({ ...span, replacement: proposal.replacement });
+      if (!finalWord && !finishing.current) previewCurrentWord();
+    }).finally(() => {
+      pending.current = pending.current.filter(item => item.id !== id);
+      completingWords.current.delete(task);
+    });
+    completingWords.current.add(task);
+  }
+
+  function change(event: FormEvent<HTMLDivElement>, compositionEnded = false) {
     const native = event.nativeEvent as InputEvent;
+    const editor = event.currentTarget;
     const before = current.current;
-    const value = event.target.value;
+    let { value, end } = readTypingArea(editor);
+    const composingText = !compositionEnded && (native.isComposing || composing.current);
+    const inputType = compositionEnded ? 'insertCompositionText' : native.inputType || 'input';
     let left = 0;
     while (left < Math.min(before.length, value.length) && before[left] === value[left]) left++;
     let trailing = 0;
     while (trailing < Math.min(before.length, value.length) - left
       && before[before.length - trailing - 1] === value[value.length - trailing - 1]) trailing++;
     const right = before.length - trailing;
+    if (mode === 'practice' && !composingText && value.length > practiceTextLimit) {
+      const remaining = Math.max(0, practiceTextLimit - left - trailing);
+      value = value.slice(0, left + remaining) + value.slice(value.length - trailing);
+      end = Math.min(end, left + remaining);
+      writeTypingArea(editor, value);
+      selectTypingArea(editor, end);
+    }
+    if (value === before) {
+      if (compositionEnded) {
+        recordTextEntry(value, inputType, false);
+        previewCurrentWord();
+      }
+      return;
+    }
     const delta = value.length - before.length;
     const inserted = value.slice(left, value.length - trailing);
     // The caret disambiguates deleting/inserting a character in a run of equal glyphs.
-    const atTail = event.target.selectionEnd === value.length;
-    const inputType = native.inputType || 'input';
+    const atTail = end === value.length;
     if (atTail && inputType === 'deleteContentBackward' && delta === -1 && value === before.slice(0, -1)) {
       recordPhysicalEdit(inputType, value.length, before.slice(-1), '', value);
     } else if (atTail && inputType === 'insertText' && delta > 0 && value.startsWith(before)) {
@@ -491,56 +618,60 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     if (inputType === 'insertCompositionText') boundary('composition');
     updateSpans(left, right, delta);
     setUndo(edits.current.at(-1));
-    setCandidate(undefined);
+    closeSuggestions();
     put(value);
-    if (native.inputType?.startsWith('delete')) corrections.current++;
-    recordTextEntry(value, native.inputType || 'input', native.isComposing || composing.current);
-    if (native.inputType !== 'insertText' || native.isComposing || composing.current
-      || assistance === 'off' || event.target.selectionEnd !== value.length || !/\s$/.test(value)) return;
-    const end = value.trimEnd();
-    const match = end.match(/(?:^|[^A-Za-z])([A-Za-z]{2,24})$/);
-    if (!match) return;
-    const word = match[1];
-    const position = end.length - word.length;
-    const previous = end.slice(0, position).trimEnd().match(/[A-Za-z]{1,24}$/)?.[0] ?? '';
-    if ((/\s$/.test(before) && before.trimEnd() === end)
-      || pending.current.some(span => span.position === position && span.word === word)) return;
-    const epoch = inputEpoch.current;
-    const id = crypto.randomUUID();
-    pending.current.push({ id, position, word });
-    void api<Proposal | null>(profile ? `/${profile}/correction` : '/correction', 'POST', { word, previous }).then(proposal => {
-      const span = pending.current.find(item => item.id === id);
-      if (!span || !proposal || epoch !== inputEpoch.current) return;
-      const end = span.position + word.length;
-      if (!/\s/.test(current.current.charAt(end))) return;
-      const edit = { ...span, replacement: proposal.replacement };
-      if (assistance === 'automatic' && proposal.automatic) apply(edit);
-      else if (!current.current.slice(end).trim()) setCandidate(edit);
-    }).catch(() => {
-      if (epoch === inputEpoch.current) {
-        correctionUnavailable.current = true;
-        setStatus('Suggestions are unavailable. Your text is still here.');
+    if (inputType.startsWith('delete')) corrections.current++;
+    recordTextEntry(value, inputType, composingText);
+    if (!correctionEnabled || composingText) return;
+    const finishedWord = (inputType === 'insertText' || inputType === 'insertParagraph' || inputType === 'insertLineBreak')
+      && /^[\s.,!?;:]$/.test(inserted) && value.charAt(end - 1) === inserted;
+    if (finishedWord) {
+      if (!pilot) {
+        const word = wordBefore(value, end - 1);
+        if (word) correctCompletedWord(word);
       }
-    }).finally(() => {
-      pending.current = pending.current.filter(item => item.id !== id);
-    });
+    } else if (inputType === 'insertText' || inputType === 'insertCompositionText' || inputType.startsWith('delete')) {
+      previewCurrentWord();
+    }
   }
 
-  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (finishing.current) {
+      if (event.key !== 'Tab') event.preventDefault();
+      return;
+    }
     if (mode === 'practice' && event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
-      if (current.current.trim() && !completed.current && !busy) {
+      if (event.currentTarget.isContentEditable) {
         event.preventDefault();
-        finish();
+        if (current.current.trim() && !completed.current && !busy) void finishPractice();
       }
       return;
     }
-    if (completed.current || event.currentTarget.readOnly) return;
+    if (completed.current || !event.currentTarget.isContentEditable) return;
     const { code, key, repeat } = event;
     const stamp = performance.now();
     const composingInput = event.nativeEvent.isComposing || composing.current;
     const shortcut = event.ctrlKey || event.metaKey || event.altKey;
     const eligible = !composingInput && !shortcut && key.length === 1 && printableCode.test(code);
     const held = suppress && repeat && !composingInput && /^[a-z]$/i.test(key) && !shortcut;
+    if (!composingInput && !shortcut && key === 'Escape') {
+      if (candidate) event.preventDefault();
+      closeSuggestions();
+      return;
+    }
+    if (!composingInput && !shortcut && candidate && suggestionIsCurrent(candidate)) {
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        event.preventDefault();
+        const count = candidate.replacements.length;
+        setCandidate({ ...candidate, selected: (candidate.selected + (key === 'ArrowDown' ? 1 : count - 1)) % count });
+        return;
+      }
+      if (key === 'Tab' && !event.shiftKey && !repeat) {
+        event.preventDefault();
+        chooseSuggestion(candidate.selected);
+        return;
+      }
+    }
     if (!pilot && !repeat && (shortcut || composingInput || key === 'Dead' ||
       (!eligible && key !== 'Shift'))) boundary('key-context', stamp);
     if (!pilot && eligible && !repeat && mode === 'practice') practiceBounce.current ??= configuredBounce;
@@ -549,11 +680,11 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     const bounced = !pilot && eligible && !repeat && bounceFilter.current.press(code, stamp, threshold);
     // Record the down even when preventDefault means no input event follows.
     if (!composingInput) {
+      const { start, end, value } = readTypingArea(event.currentTarget);
       recordPhysical({ kind: 'down', code: code || undefined, key: key.slice(0, 32), repeat, eligible,
         decision: bounced ? 'bounce' : held ? 'held' : 'accepted',
         threshold_ms: eligible && !repeat ? threshold : undefined,
-        at_end: event.currentTarget.selectionStart === event.currentTarget.value.length &&
-          event.currentTarget.selectionEnd === event.currentTarget.value.length,
+        at_end: start === value.length && end === value.length,
       }, stamp);
     }
     if (bounced) {
@@ -562,6 +693,11 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       event.preventDefault();
       assisted.current = true;
       return;
+    }
+    if (!composingInput && !shortcut && key === ' ' && candidate && suggestionIsCurrent(candidate)) {
+      const { id, position, word, replacements } = candidate;
+      reportFeedback({ id, position, word, replacement: replacements[0] }, false);
+      closeSuggestions();
     }
     if (!started && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.repeat && !event.nativeEvent.isComposing) {
@@ -574,7 +710,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     }
   }
 
-  function keyUp(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function keyUp(event: KeyboardEvent<HTMLDivElement>) {
     firstKey.current = null;
     if (event.nativeEvent.isComposing || composing.current) return;
     const { code, key } = event;
@@ -608,7 +744,27 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     }
   }
 
-  function finish() {
+  async function finishPractice() {
+    const duration = Math.max(1, Math.round(elapsed()));
+    if (correctionEnabled && !pilot && !usedPaste.current) {
+      closeSuggestions();
+      const word = wordBefore(current.current, current.current.length);
+      if (word) correctCompletedWord(word, true);
+      if (completingWords.current.size) {
+        finishing.current = true;
+        timer.current = { start: 0, previous: duration };
+        setBusy(true);
+        setStatus('Checking word corrections…');
+        await Promise.allSettled(completingWords.current);
+        finishing.current = false;
+        setBusy(false);
+        setStatus('');
+      }
+    }
+    finish(duration);
+  }
+
+  function finish(duration: number) {
     const value = current.current;
     const completion: Completion = 'manual';
     const output = value.trim();
@@ -616,9 +772,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     const restoreFocus = document.activeElement === field.current;
     completed.current = true;
     cancelCorrections();
-    const duration = Math.max(1, Math.round(elapsed()));
     timer.current = { start: 0, previous: duration };
-    setCandidate(undefined);
     const metrics = localMetrics(exercise.text, output, duration, corrections.current);
     setResult(metrics);
     if (restoreFocus) requestAnimationFrame(() => nextButton.current?.focus());
@@ -706,7 +860,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     }
     setPilotIndex(pilotIndex + 1);
     setExercise(nextExercise);
-    setAssistance(nextExercise.condition);
     requestAnimationFrame(() => field.current?.focus());
   }
 
@@ -788,29 +941,26 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               <span className="muted">{pasted ? 'Pasted attempt is unscored for speed' : 'Live speed before accuracy adjustment'}{paused ? ' · paused' : ''}</span>
             </p>}
             {mode === 'editor' && <p>Try the same word correction on your own writing, without a practice prompt or score.</p>}
-            <label htmlFor="typing">{isPractice ? 'Type the phrase above' : 'Your text'}</label>
+            <label id="typing-label" onClick={() => field.current?.focus()}>{isPractice ? 'Type the phrase above' : 'Your text'}</label>
             {isPractice && <p id="timing-help" className="muted setting-help">Timing starts when you type. Press Enter in the typing field when you’re ready to finish.</p>}
-            <textarea id="typing" ref={field} value={text} onChange={change} onKeyDown={keyDown}
-              onKeyUp={keyUp}
-              onBlur={() => { firstKey.current = null; record('boundary', 'blur'); boundary('blur'); }}
+            <TypingArea field={field} value={text} suggestions={candidate} onChoose={chooseSuggestion}
+              onInput={change} onKeyDown={keyDown} onKeyUp={keyUp}
+              onBlur={() => { closeSuggestions(); firstKey.current = null; record('boundary', 'blur'); boundary('blur'); }}
               onCompositionStart={() => {
+                closeSuggestions();
                 composing.current = true;
                 record('boundary', 'composition');
                 boundary('composition');
               }}
               onCompositionEnd={event => {
                 composing.current = false;
-                recordTextEntry(event.currentTarget.value, 'insertCompositionText', false);
+                change(event, true);
               }}
-              aria-describedby={isPractice ? 'prompt-text timing-help' : 'editor-note'}
-              placeholder="Start typing here"
-              maxLength={isPractice ? 240 : undefined} spellCheck={false} autoComplete="off" autoCorrect="off"
+              aria-labelledby="typing-label"
+              aria-describedby={`${isPractice ? 'prompt-text timing-help' : 'editor-note'}${candidate ? ' suggestion-help' : ''}`}
               readOnly={isPractice && (paused || Boolean(result) || busy)} />
-            {!isPractice && <p id="editor-note" className="muted">This text stays in this tab. With suggestions enabled, the current and preceding words are processed by the local API.</p>}
-            {candidate && <div className="actions">
-              <button onClick={() => apply(candidate)}>Use “{candidate.replacement}”</button>
-              <button onClick={() => { reportFeedback(candidate, false); setCandidate(undefined); }}>Keep “{candidate.word}”</button>
-            </div>}
+            {candidate && <span id="suggestion-help" className="sr-only">Use the Up and Down arrow keys to move through suggestions, Tab to apply, or Space to keep your word.</span>}
+            {!isPractice && <p id="editor-note" className="muted">This text stays in this tab. With autocorrect enabled, the current and preceding words are processed by the local API.</p>}
             {undo && !result && <button onClick={() => undoCorrection(undo)}>Undo correction to “{undo.replacement}”</button>}
             {isPractice && <div className="actions">
               {result ? <>
@@ -845,19 +995,18 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
         {pilot ? <aside className="panel settings" aria-labelledby="pilot-title">
           <h2 id="pilot-title">Pilot session</h2>
           <p>{pilotDone ? 'Completed session' : `Phrase ${pilotIndex + 1} of ${plan.length}`}</p>
-          <p>Word suggestions are {assistance === 'suggest' ? 'on' : 'off'} for this phrase.</p>
+          <p>Word suggestions are {correctionEnabled ? 'on' : 'off'} for this phrase.</p>
           <p>You can pause, skip a phrase, or stop at any point. Scores stay in this tab until you download them.</p>
           {!pilotDone && <button disabled={!pilotScores.length} onClick={exportScores}>Download partial scores</button>}
           <p><a href={window.location.pathname}>Exit to ordinary practice</a></p>
         </aside> : <aside className="panel settings" aria-labelledby="settings-title">
-          <h2 id="settings-title">Practice settings</h2>
-          <label htmlFor="assistance">Word correction</label>
-          <select id="assistance" aria-describedby="assistance-help" value={assistance} disabled={busy}
-            onChange={event => { cancelCorrections(); setCandidate(undefined); setAssistance(event.target.value as Assistance); }}>
-            <option value="off">Off</option><option value="suggest">Suggest changes</option>
-            <option value="automatic">Apply high-confidence changes</option>
-          </select>
-          <p id="assistance-help" className="muted setting-help">Choose whether AdaType leaves words alone, offers suggestions, or applies high-confidence changes after a space. You can undo an applied change. Guest correction uses a general model. A profile can personalize it from your practice.</p>
+          <h2 id="settings-title">{mode === 'editor' ? 'Typing settings' : 'Practice settings'}</h2>
+          <label className="checkbox"><input type="checkbox" checked={autocorrect} aria-describedby="assistance-help" disabled={busy}
+            onChange={event => {
+              cancelCorrections();
+              setAutocorrect(event.target.checked);
+            }} /> Autocorrect</label>
+          <p id="assistance-help" className="muted setting-help">Applies high-confidence fixes when you finish a word. Use ↑ or ↓ and Tab to apply a suggestion, or Space to keep typing.</p>
           <label className="checkbox"><input type="checkbox" checked={suppress} aria-describedby="repeat-help"
             onChange={event => setSuppress(event.target.checked)} /> Ignore held-key repeats</label>
           <p id="repeat-help" className="muted setting-help">Filters extra letters generated by holding down a key.</p>

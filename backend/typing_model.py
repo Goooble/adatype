@@ -214,7 +214,13 @@ def correction(word, previous="", learned=None, context=True, language=None, pop
     if margin < .18:
         return None
     replacement = candidate.upper() if word.isupper() else candidate.capitalize() if word.istitle() else candidate
-    return {"replacement": replacement, "margin": round(margin, 3),
+    keep_score = next(score for score, word in scores if word == lower)
+    alternatives = [
+        alternative.upper() if word.isupper() else alternative.capitalize() if word.istitle() else alternative
+        for rating, alternative in scores[1:]
+        if alternative != lower and rating > keep_score and best - rating < 1.1
+    ][:2]
+    return {"replacement": replacement, "alternatives": alternatives, "margin": round(margin, 3),
             "automatic": (margin >= 1.1 and frequency(lower) < 2.5)
             or (not word.isupper() and COMMON_TRANSPOSITIONS.get(lower) == candidate)}
 

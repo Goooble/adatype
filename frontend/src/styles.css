@@ -21,9 +21,8 @@ h3 { font-size: 1.05rem; }
 .prompt { background: #ecf1e7; padding: 1rem; border-radius: .55rem; margin-bottom: 1.25rem; }
 #prompt-text { font-size: clamp(1.25rem, 3vw, 1.65rem); font-weight: 630; overflow-wrap: anywhere; }
 label { display: block; font-weight: 630; margin-bottom: .35rem; }
-textarea, select, input, button { font: inherit; }
-textarea, select, input:not([type="checkbox"]) { width: 100%; min-height: 2.75rem; border: 1px solid #87968a; border-radius: .4rem; padding: .55rem .65rem; color: inherit; background: #fff; }
-textarea { display: block; min-height: 8rem; resize: vertical; font-size: 1.1rem; margin-bottom: .65rem; }
+select, input, button { font: inherit; }
+select, input:not([type="checkbox"]) { width: 100%; min-height: 2.75rem; border: 1px solid #87968a; border-radius: .4rem; padding: .55rem .65rem; color: inherit; background: #fff; }
 button { min-height: 2.75rem; padding: .4rem .75rem; border: 1px solid #87968a; border-radius: .45rem; color: #21362b; background: #fff; cursor: pointer; }
 button:hover:not(:disabled) { background: #e6f0e8; }
 button:disabled { opacity: .55; cursor: default; }
@@ -153,3 +152,31 @@ input[type="checkbox"] { width: 1.15rem; height: 1.15rem; accent-color: #245a46;
 .bounce-details { margin-bottom: .85rem; font-size: .9rem; }
 .bounce-details summary { cursor: pointer; }
 .bounce-details .actions { margin-top: .5rem; }
+
+.typing-area { position: relative; margin-bottom: .65rem; }
+.typing-surface {
+  min-height: 8rem;
+  padding: .55rem .65rem;
+  border: 1px solid #87968a;
+  border-radius: .4rem;
+  background: #fff;
+  font-size: 1.1rem;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.typing-surface[data-empty]::before { content: attr(aria-placeholder); position: absolute; color: #46594e; pointer-events: none; }
+.word-popup {
+  position: absolute;
+  z-index: 2;
+  width: min(15rem, 100%);
+  padding: .3rem;
+  border: 1px solid #87968a;
+  border-radius: .5rem;
+  background: #fffefa;
+  box-shadow: 0 .3rem 1rem #202d2826;
+}
+.word-popup ul { list-style: none; margin: 0; padding: 0; }
+.word-popup li { padding: .4rem .55rem; border-radius: .25rem; overflow-wrap: anywhere; cursor: pointer; }
+.word-popup li:hover { background: #ecf1e7; }
+.word-popup li[aria-selected="true"] { color: #fff; background: #245a46; }
+.word-popup p { padding: .3rem .55rem .1rem; font-size: .75rem; color: #46594e; }
