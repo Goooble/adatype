@@ -6,8 +6,10 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from bounce import Gate, calibrate, exact_matches, load_state, new_state, observations, repeat_gaps, save_state
+from bounce import Gate, calibrate, calibrate_after_attempt, exact_matches, load_state, new_state, observations, repeat_gaps, save_state
+from bounce_model import fit_thresholds
 from main import app
+from simulator import demo_bounce_attempts
 from phrases import PRACTICE_PHRASES
 from store import database
 
@@ -127,8 +129,64 @@ class BounceTests(unittest.TestCase):
         self.assertEqual(state["personal_ms"], 31)
         self.assertEqual(state["keys"], {"KeyL": 71})
 
+    def test_logistic_model_pools_sparse_keys_and_separates_supported_keys(self):
+        def pair(key, extra, deliberate):
+            return [{"key": key, "repeat_interval_ms": gap, "label": label}
+                    for gap, label in [(extra, "accidental"), (deliberate, "intentional")]]
+
+        self.assertEqual(fit_thresholds([], 33, 250, 3), (33, {}))
+        most = pair("KeyL", 61, 145) * 30 + pair("KeyT", 24, 44) * 30
+        profile, keys = fit_thresholds(most + pair("KeyR", 61, 145), 33, 250, 3)
+        self.assertLess(keys["KeyT"], profile)
+        self.assertLessEqual(profile, keys["KeyR"])
+        self.assertLess(keys["KeyR"], keys["KeyL"])
+        restrictive, _ = fit_thresholds(most, 33, 250, 12)
+        self.assertLess(restrictive, profile)
+
+    def test_logistic_calibration_preserves_observed_intent_and_reuses_legacy_evidence(self):
+        state = new_state()
+        state["checked"]["live"] = 2
+        fast = {"key": "KeyT", "repeat_interval_ms": 8, "label": "accidental"}
+        intentional = {"key": "KeyT", "repeat_interval_ms": 20, "label": "intentional"}
+        calibrate_after_attempt(state, [(1, [fast])])
+        self.assertEqual(state["checks"], 0)
+        entries = [(1, [fast]), (2, [intentional])]
+        calibrate_after_attempt(state, entries)
+        self.assertEqual(state["personal_ms"], 20)
+        calibrate_after_attempt(state, entries)
+        self.assertEqual(state["checks"], 1)
+
 
 class BounceProfileTests(unittest.TestCase):
+    def test_completed_phrases_fit_and_publish_logistic_thresholds(self):
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {
+            "ADATYPE_DB": str(Path(directory) / "test.sqlite3"),
+        }):
+            client = TestClient(app)
+            base = "/api/v1/profiles"
+            profile = base + "/" + client.post(base).json()["id"]
+            phrase_id = 8
+            session = str(uuid4())
+            traces = demo_bounce_attempts(PRACTICE_PHRASES[phrase_id])
+            for index in range(15):
+                typed, duration, events, trace = next(traces)
+                response = client.post(profile + "/attempts", json={
+                    "id": str(uuid4()), "phrase_id": phrase_id, "raw": typed, "final": typed,
+                    "elapsed_ms": duration, "manual_corrections": 0, "assisted": False,
+                    "events": events, "bounce_trace": {
+                        "version": 1, "session_id": session, "events": trace,
+                    },
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()["bounce"]
+                self.assertEqual(result["checks"], index + 1)
+                self.assertFalse(result["enabled"])
+            self.assertLessEqual(result["personal_ms"], 47)
+            self.assertLess(result["personal_ms"], result["keys"]["KeyL"])
+            self.assertLess(result["keys"]["KeyL"], result["keys"]["KeyT"])
+            response = client.put(profile + "/bounce-keys", json={"action": "recalibrate"})
+            self.assertEqual(response.json()["checks"], 15)
+
     def test_recording_retry_reset_and_profile_cascade(self):
         with TemporaryDirectory() as directory, patch.dict("os.environ", {
             "ADATYPE_DB": str(Path(directory) / "test.sqlite3"),

@@ -5,6 +5,7 @@ import json
 from math import floor
 import os
 
+from bounce_model import fit_thresholds
 from typing_model import alignment_steps
 
 
@@ -283,6 +284,7 @@ def blocks(attempts, train_gate, validation_gate, checked):
 
 
 def calibrate(state, attempts, settings=None):
+    """Historical threshold search used by the frozen replay scripts."""
     default, cap, penalty, train_gate, validation_gate, improvement = settings or config()
     changed, evaluated = False, False
 
@@ -342,6 +344,48 @@ def calibrate(state, attempts, settings=None):
     state["recent"] = "updated" if changed else "kept" if evaluated else "collecting"
 
 
+def calibrate_after_attempt(state, attempts, settings=None):
+    """Update the shared profile and per-key estimates from recorded practice."""
+    default, cap, penalty, *_ = settings or config()
+    samples = [row for _, rows in attempts for row in rows]
+    checked = state["checked"].get("logistic")
+    if not samples or checked == attempts[-1][0]:
+        state["recent"] = "kept" if checked is not None else "collecting"
+        return
+
+    def guarded_threshold(rows, candidate, fallback):
+        intentional = [row["repeat_interval_ms"] for row in rows if row["label"] == "intentional"]
+        if not intentional or not any(row["label"] == "accidental" for row in rows):
+            return fallback
+        # A learned threshold must leave all observed intentional presses intact.
+        candidate = min(candidate, floor(min(intentional)))
+        fp, missed = counts_at(rows, fallback)
+        _, candidate_missed = counts_at(rows, candidate)
+        return candidate if candidate_missed < penalty * fp + missed else fallback
+
+    if len({row["label"] for row in samples}) < 2:
+        state["recent"] = "collecting"
+        return
+    fitted_global, fitted_keys = fit_thresholds(samples, default, cap, penalty)
+    global_ms = guarded_threshold(samples, fitted_global, default)
+    by_key = {}
+    for row in samples:
+        by_key.setdefault(row["key"], []).append(row)
+    overrides = {}
+    for key, rows in by_key.items():
+        threshold = guarded_threshold(rows, fitted_keys[key], global_ms)
+        if threshold != global_ms:
+            overrides[key] = threshold
+
+    personal_ms = global_ms if global_ms != default else None
+    changed = personal_ms != state["personal_ms"] or overrides != state["keys"]
+    state["personal_ms"] = personal_ms
+    state["keys"] = overrides
+    state["checked"]["logistic"] = attempts[-1][0]
+    state["checks"] += 1
+    state["recent"] = "updated" if changed else "kept"
+
+
 def new_state():
     return {
         "enabled": False, "personal_ms": None, "keys": {}, "checked": {}, "checks": 0,
@@ -381,7 +425,7 @@ def check_profile(connection, profile, state):
            WHERE profile_id = ? AND observations != '[]' ORDER BY rowid""",
         (profile,),
     )
-    calibrate(state, [(row["rowid"], json.loads(row["observations"])) for row in rows])
+    calibrate_after_attempt(state, [(row["rowid"], json.loads(row["observations"])) for row in rows])
     save_state(connection, profile, state)
 
 
