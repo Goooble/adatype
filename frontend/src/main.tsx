@@ -1033,8 +1033,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
             <p>Session complete. Download the scores to share with the facilitator.</p>
             <div className="actions"><button ref={nextButton} className="primary" onClick={exportScores}>Download pilot scores</button></div>
           </> : mode === 'progress' ? (
-            progress.length ? <>
-              <button className="export-scores" disabled={busy} onClick={exportScores}>Export scores (CSV)</button>
+            <>
+              <p className="muted">An attempt is assisted when AdaType applies a word correction or filters a keypress.</p>
+              {progress.length > 0 && <button className="export-scores" disabled={busy} onClick={exportScores}>Export scores (CSV)</button>}
               {(['Unassisted', 'Assisted'] as const).map(label => {
               const group = progress.filter(attempt => attempt.assisted === (label === 'Assisted'));
               const latest = group.at(-1);
@@ -1061,10 +1062,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                       )}</tbody>
                     </table>
                   </div></> :
-                  <p>No attempts in this mode yet.</p>}
+                  <p>{busy ? 'Loading practice history…' : `No saved ${label.toLowerCase()} attempts yet.`}</p>}
               </section>;
               })}
-            </> : <p>{busy ? 'Loading practice history…' : 'Complete a scored practice attempt to see your results here.'}</p>
+            </>
           ) : <>
             {isPractice && <div className="prompt">
               <div className="prompt-meta">
@@ -1122,7 +1123,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               </>}
               <span className="phrase-count">{pilot ? `Phrase ${pilotIndex + 1} of ${plan.length}` : `Phrase ${phraseNumber}`}</span>
             </div>}
-            {result && <section className="attempt-result" aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} />
+            {result && <section className="attempt-result" aria-label="Attempt results"><h3>Attempt complete</h3>
+              {!pilot && !pasted && <p className="muted">{assisted.current ? 'Assisted attempt' : 'Unassisted attempt'}</p>}
+              <Score metrics={result} timed={!pasted} />
               {filtered > 0 && <p>{filtered} {filtered === 1 ? 'press' : 'presses'} filtered by Bounce Keys.</p>}
             </section>}
           </>}
