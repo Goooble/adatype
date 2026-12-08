@@ -5,15 +5,20 @@ from time import time_ns
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+import adaptive_practice
 import bounce
 import learned_corrector
 from phrases import PRACTICE_PHRASES
-from practice import practice_stats, recommend
+from practice import practice_stats
+from practice_words import OFFLINE_PROMPTS
 from simulator import demo_bounce_attempts, profiles, simulate
-from store import database, history
+from store import (
+    GENERATED_ID_START, MAX_EXERCISE_ID, adaptive_model, claim_exercise, database, history,
+    issue_exercise, issued_exercise, save_adaptive_model,
+)
 from typing_model import align, correction, metrics, research_artifacts, summarize
 
 app = FastAPI(title="AdaType API")
@@ -74,7 +79,7 @@ class BounceSettings(BaseModel):
 
 class Attempt(BaseModel):
     id: UUID
-    phrase_id: int = Field(ge=0, lt=len(PRACTICE_PHRASES))
+    phrase_id: int = Field(ge=0, le=MAX_EXERCISE_ID)
     raw: str = Field(max_length=240)
     final: str = Field(max_length=240)
     elapsed_ms: float = Field(ge=1, le=86_400_000, allow_inf_nan=False)
@@ -147,16 +152,23 @@ def delete_profile(profile: UUID):
     return Response(status_code=204)
 
 
-@app.get(PROFILE + "/{profile}/exercise")
-def exercise(profile: UUID, strategy: Literal["fixed", "weak", "adaptive"] = "adaptive",
-             avoid: Annotated[str, StringConstraints(pattern=r"^[a-z]{0,26}$")] = "",
-             skip: int = -1):
+@app.post(PROFILE + "/{profile}/exercise")
+def exercise(profile: UUID, avoid: Annotated[str, StringConstraints(pattern=r"^[a-z]{0,26}$")] = "",
+             skip: Annotated[int, Query(ge=-1, le=MAX_EXERCISE_ID)] = -1):
+    profile_id = str(profile)
     with database() as connection:
-        require_profile(connection, str(profile))
-        recommendation = recommend(history(connection, str(profile)), strategy, avoid, skip)
-    if recommendation is None:
-        raise HTTPException(422, "No practice prompt fits these key preferences")
-    return recommendation
+        connection.execute("BEGIN IMMEDIATE")
+        require_profile(connection, profile_id)
+        skipped, _ = issued_exercise(connection, profile_id, skip)
+        skipped_text = skipped["text"] if skipped else (
+            PRACTICE_PHRASES[skip] if 0 <= skip < len(PRACTICE_PHRASES) else OFFLINE_PROMPTS.get(skip, "")
+        )
+        model = adaptive_model(connection, profile_id) or adaptive_practice.new_model()
+        prompt = adaptive_practice.choose(history(connection, profile_id), model, avoid, skipped_text)
+        if prompt is None:
+            raise HTTPException(422, "No practice prompt fits these key preferences")
+        exercise_id = issue_exercise(connection, profile_id, prompt)
+    return {"id": exercise_id, **{key: prompt[key] for key in ("text", "reason", "estimated_seconds")}}
 
 
 @app.get(PROFILE + "/bounce-keys/defaults")
@@ -210,7 +222,21 @@ def submit_attempt(profile: UUID, attempt: Attempt):
 
 def store_attempt(connection, profile_id, attempt, *, simulated=False):
     attempt_id = str(attempt.id)
-    target = PRACTICE_PHRASES[attempt.phrase_id]
+    issued = None
+    if attempt.phrase_id >= GENERATED_ID_START:
+        issued, claimed_by = issued_exercise(connection, profile_id, attempt.phrase_id)
+        if issued is None:
+            raise HTTPException(404, "Practice prompt not found")
+        if claimed_by is not None:
+            raise HTTPException(409, "Practice prompt already completed")
+        target = issued["text"]
+        claim_exercise(connection, profile_id, attempt.phrase_id, attempt_id)
+    elif attempt.phrase_id in OFFLINE_PROMPTS:
+        target = OFFLINE_PROMPTS[attempt.phrase_id]
+    elif attempt.phrase_id < len(PRACTICE_PHRASES):
+        target = PRACTICE_PHRASES[attempt.phrase_id]
+    else:
+        raise HTTPException(422, "Unknown legacy phrase ID")
     events = [event.model_dump() for event in attempt.events]
     result = metrics(target, attempt.final, attempt.elapsed_ms, attempt.manual_corrections)
     learn_from_text = not any(event["kind"] == "boundary" and event["key"] in {"paste", "composition"}
@@ -226,18 +252,30 @@ def store_attempt(connection, profile_id, attempt, *, simulated=False):
         "practice": practice_stats(target, attempt.raw, events, attempt.manual_corrections,
                                    attempt.assistance_actions),
     }
-    if attempt.bounce_trace is not None:
+    trace = attempt.bounce_trace.model_dump(mode="json") if attempt.bounce_trace is not None else None
+    if issued is not None:
+        payload["issued"] = {key: value for key, value in issued.items()
+                             if key in {"text", "target", "intensity", "practice_words"}}
+    if trace is not None:
         payload["bounce"] = True
+        if learn_from_text and not simulated:
+            evidence, reward = adaptive_practice.evidence_and_reward(target, trace, issued, attempt.completion)
+            if evidence:
+                payload["adaptive_evidence"] = evidence
+            if reward is not None:
+                model = adaptive_model(connection, profile_id) or adaptive_practice.new_model()
+                adaptive_practice.update(model, issued["x"], reward["value"])
+                save_adaptive_model(connection, profile_id, model)
+                payload["adaptive_reward"] = reward
     connection.execute("INSERT INTO attempts VALUES (?, ?, ?)",
                        (profile_id, attempt_id, json.dumps(payload)))
     if learn_from_text and not simulated and learned_corrector.ready():
         state = learned_corrector.load_state(connection, profile_id)
         learned_corrector.learn_from_attempt(state, target, attempt.raw)
         learned_corrector.save_state(connection, profile_id, state)
-    if attempt.bounce_trace is not None:
+    if trace is not None:
         result["bounce"] = bounce.record_attempt(
-            connection, profile_id, attempt_id, attempt.phrase_id, target,
-            attempt.bounce_trace.model_dump(mode="json"),
+            connection, profile_id, attempt_id, attempt.phrase_id, target, trace,
         )
     return result
 

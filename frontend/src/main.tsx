@@ -69,9 +69,10 @@ const autocorrectKey = 'adatype-autocorrect';
 const guestRecordingKey = 'adatype-guest-scores';
 const guestBounceKey = 'adatype-guest-bounce';
 const starter: Exercise[] = [
-  { id: 0, text: 'a robin landed near the garden gate', reason: 'Calibration' },
-  { id: 1, text: 'two small boats drifted across the bay', reason: 'Calibration' },
-  { id: 2, text: 'the quiet dog waited by the window', reason: 'Calibration' },
+  // Frozen Wordfreq prompts also recognized by the server for offline saves.
+  { id: 100, text: 'because think from would very just up get the to', reason: 'General practice' },
+  { id: 101, text: 'should after being my which have like people and of', reason: 'General practice' },
+  { id: 102, text: 'through something back world for you over in is part', reason: 'General practice' },
 ];
 
 function Score({ metrics, timed = true }: { metrics: Metrics; timed?: boolean }) {
@@ -105,7 +106,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [guestBounceEnabled, setGuestBounceEnabled] = useState(() => localStorage.getItem(guestBounceKey) === 'on');
   const [bounceSettings, setBounceSettings] = useState({ owner: '', data: initialBounce });
   const [filtered, setFiltered] = useState(0);
-  const [strategy, setStrategy] = useState('adaptive');
   const [avoid, setAvoid] = useState('');
   const [result, setResult] = useState<Metrics>();
   const [savedAttempt, setSavedAttempt] = useState<SavedAttempt>();
@@ -304,18 +304,28 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     setUndo(undefined);
   }
 
+  useEffect(() => {
+    if (pilot || mode !== 'practice' || !profile) return;
+    // Let an abandoned mount cancel before issuing a prompt.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void next(profile);
+    });
+    return () => { cancelled = true; };
+  }, [pilot, mode, profile]);
+
   async function next(id = profile, skip = exercise.id) {
     const request = ++operation.current;
     setBusy(true);
     setStatus('');
     try {
-      const params = new URLSearchParams({ strategy, avoid, skip: String(skip) });
+      const params = new URLSearchParams({ avoid, skip: String(skip) });
       const available = starter.filter(item => ![...avoid].some(key => item.text.includes(key)));
       const guestExercise = available.find(item => item.id > skip) ?? available[0];
       let chosen: Exercise | undefined = guestExercise;
       if (id) {
         try {
-          chosen = await api<Exercise>(`/${id}/exercise?${params}`);
+          chosen = await api<Exercise>(`/${id}/exercise?${params}`, 'POST');
         } catch (error) {
           if (!guestExercise || (error instanceof ApiError && error.status === 422)) throw error;
           chosen = { ...guestExercise, reason: 'Offline practice' };
@@ -357,8 +367,12 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setDemoProfile(demo);
       setProfile(id);
       setPracticeRecording(!demo || localStorage.getItem(demoRecordingKey) !== 'off', demo);
-      if (demo) reset();
-      else cancelCorrections();
+      if (demo) {
+        reset();
+        setExercise(starter[0]);
+      } else {
+        cancelCorrections();
+      }
       setStatus(demo ? 'Demo profile loaded with simulated practice and Bounce Keys calibration.' : 'Local recording is enabled for practice.');
       if (mode === 'progress') await loadProgress(id);
     } catch {
@@ -377,6 +391,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     localStorage.setItem(profileKey, previous);
     localStorage.removeItem(demoKey);
     reset();
+    setExercise(starter[0]);
     setDemoProfile(false);
     setProfile(previous);
     setStatus('Local profile restored.');
@@ -402,6 +417,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       localStorage.removeItem(demoKey);
       setDemoProfile(false);
       setProfile('');
+      reset();
+      setExercise(starter[0]);
       setProgress(mergeHistory([], readScores('')));
       cancelCorrections();
       setStatus('Local profile deleted.');
@@ -1004,11 +1021,15 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <label className="checkbox"><input type="checkbox" checked={autocorrect} aria-describedby="assistance-help" disabled={busy}
             onChange={event => {
               cancelCorrections();
+              boundary('assistance-settings');
               setAutocorrect(event.target.checked);
             }} /> Autocorrect</label>
           <p id="assistance-help" className="muted setting-help">Applies high-confidence fixes when you finish a word. Use ↑ or ↓ and Tab to apply a suggestion, or Space to keep typing.</p>
           <label className="checkbox"><input type="checkbox" checked={suppress} aria-describedby="repeat-help"
-            onChange={event => setSuppress(event.target.checked)} /> Ignore held-key repeats</label>
+            onChange={event => {
+              boundary('assistance-settings');
+              setSuppress(event.target.checked);
+            }} /> Ignore held-key repeats</label>
           <p id="repeat-help" className="muted setting-help">Filters extra letters generated by holding down a key.</p>
           <label className="checkbox"><input type="checkbox" checked={configuredBounce.enabled} aria-describedby="bounce-help"
             disabled={busy || (isPractice && started && !result)}
@@ -1028,12 +1049,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               }}>Reset personalization</button>
             </div>
           </details>}
-          <label htmlFor="strategy">Next practice phrase</label>
-          <select id="strategy" aria-describedby="strategy-help" value={strategy} onChange={event => setStrategy(event.target.value)}>
-            <option value="adaptive">Adaptive practice</option><option value="fixed">Fixed practice</option>
-            <option value="weak">Practice difficult keys</option>
-          </select>
-          <p id="strategy-help" className="muted setting-help">Adaptive balances difficult letters and transitions with your recent pace. Fixed follows the prompt order. Difficult keys focuses on letter errors.</p>
           <label htmlFor="avoid">Letters to avoid</label>
           <input id="avoid" aria-describedby="avoid-help" value={avoid} onChange={event => setAvoid([...new Set(event.target.value.toLowerCase().replace(/[^a-z]/g, ''))].join(''))} />
           <p id="avoid-help" className="muted setting-help">Exclude these letters from future prompts.</p>

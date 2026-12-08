@@ -22,7 +22,7 @@ npm ci
 npm run dev
 ```
 
-Open the app or the API docs. Set `ADATYPE_API_URL` when starting Vite if the API uses a different port. A fresh checkout runs with original practice prompts and built-in defaults. The API reads the legacy `data/processed/runtime-priors.json` when available. Restart the API after regenerating that file. The motor-first artifacts are for offline research. [App](http://localhost:5173) · [API docs](http://localhost:8000/docs)
+Open the app or the API docs. Set `ADATYPE_API_URL` when starting Vite if the API uses a different port. A fresh checkout uses the bundled corpus-derived starter prompts and built-in defaults. The API reads the legacy `data/processed/runtime-priors.json` when available. Restart the API after regenerating that file. The motor-first artifacts are for offline research. [App](http://localhost:5173) · [API docs](http://localhost:8000/docs)
 
 Practice timing starts on your first text entry. Press **Enter** in the practice field to finish whenever you are ready. AdaType scores the submitted text. Word correction checks completed words after a space. Paused time is excluded from WPM. Pasted attempts show accuracy only and are excluded from practice history.
 
@@ -134,7 +134,26 @@ sha256sum --check research/motor-first-frozen.sha256
 
 ## Week 6 adaptive practice
 
-Practice profiles learn from saved attempts. The first three eligible attempts calibrate the selector. **Fixed practice** follows the prompt order, **Practice difficult keys** favors letters with higher estimated error rates, and **Adaptive practice** also uses key transitions, typing pace, editing burden, and recent practice. Estimates use recent key gaps and are guidance for exercise choice. Press Enter whenever you are ready to finish.
+Profiles use saved physical keystrokes to generate practice. Calibration continues until a target has enough usable observations. When a target qualifies, prompts include matched assessment words that measure immediate changes in typing performance. Change **Letters to avoid** to exclude keys from future prompts. Press Enter whenever you are ready to finish.
+
+### Vocabulary provenance
+
+Live prompts use the English **large** list in Robyn Speer's [Wordfreq 3.1.1 release](https://pypi.org/project/wordfreq/3.1.1/). The release documents seven English domains, including subtitles, news, web text and books. The subtitle data include the freely available [SUBTLEX-US frequencies by Marc Brysbaert and Boris New](https://www.ugent.be/pp/experimentele-psychologie/en/research/documents/subtlexus/overview.htm). Wordfreq documents its data under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and its code under Apache 2.0.
+
+The PyPI wheel was checked against the publisher's SHA-256 `4b1c6ecffc6198be3396d5cf871c4423ca71c907c231348d352dd54d62b97473`. AdaType takes the first 10,000 entries that match ASCII lowercase words of 2–12 characters in the published rank order. The runtime checks the SHA-256 of that exact list, serialized as ASCII with one word per line and a final newline. The filter and vocabulary size define AdaType's prompt inventory. Guest and offline starters are frozen outputs from the same list. Older phrase IDs are still accepted for saved or retried attempts, and the separate pilot and demo banks keep their established content.
+
+### Measurement evidence and open validation
+
+- [Dhakal et al., CHI 2018](https://userinterfaces.aalto.fi/136Mkeystrokes/resources/chi-18-analysis.pdf) define inter-key interval as keydown-to-keydown and keypress duration as keydown-to-keyup. AdaType uses a five-second upper bound for inter-key intervals, following their preprocessing. Speed uses the published five-characters-per-word convention.
+- [Soukoreff and MacKenzie, CHI 2003](https://www.yorku.ca/mack/chi03.html) distinguish corrected and uncorrected typing errors. This supports keeping repair evidence separate from visible final accuracy. AdaType's rules for identifying repeat episodes, attributing insertions to adjacent letters, and targeting long holds only when repeats co-occur are implementation choices. Their reliability on AdaType users still needs validation.
+- The replay-verified validation and test splits of the local [Aalto 136M Keystrokes dataset](https://userinterfaces.aalto.fi/136Mkeystrokes/) contained 639 trials from 326 participants. Of 16,717 adjacent-letter intervals, 59 exceeded the old two-second cutoff and two exceeded five seconds. Among 90 participants with at least three usable trials, two reached eight observations of any one bigram in their first three trials and none also met the 25% slow-bigram threshold. AdaType now starts targeting when evidence qualifies, with no fixed trial count. The corpus could assemble an unrestricted practice block and matching assessments for 375, 356 and 340 of the 459 observed bigrams at 30%, 50% and 70%, respectively. These counts describe coverage in this sample.
+- [Li et al., WWW 2010](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/p661.pdf) support the LinUCB method and identify exploration as an application parameter. AdaType's exploration coefficient, observation gates and shrinkage, history windows, severity cutoffs, reward scales, and probe sizes remain provisional. The 30/50/70 exercise levels and 70/20/10 reward weights are product settings. The Aalto recordings do not contain randomized AdaType exercises or later retention measurements. A controlled study with matched later assessments is needed to estimate training effects or tune those settings. [Winstein et al., 1994](https://pubmed.ncbi.nlm.nih.gov/7886280/) separately measured acquisition, retention, and transfer in a motor-learning experiment.
+
+Reproduce the coverage check against the processed Aalto data produced by the existing import workflow. The audit prints its input SHA-256 and aggregate results.
+
+```sh
+PYTHONPATH=backend backend/.venv/bin/python research/audit_live_practice.py
+```
 
 Reproduce the pooled statistics and selection comparison from the frozen motor-first trials. The commands work from the repository root and write aggregate reports under `data/processed/week6/`.
 
@@ -177,6 +196,30 @@ backend/.venv/bin/python research/week78_evaluation.py evaluation
 ```
 
 Open [the project presentation](research/presentation.html) for the results and demo sequence. The supervised pilot runs at `/?pilot=ab` or `/?pilot=ba` on the local app. Follow [the pilot protocol](research/PILOT.md#weeks-78-supervised-session) before any volunteer session. [Final research results](research/REPORT.md#week-7-experimental-evaluation-and-week-8-ablation)
+
+## Evaluate live practice with simulated motor profiles
+
+The live evaluation uses source-verified motor-v2 donor data and runs the production API against a temporary database. Each simulated profile types the live trainer's prompts and a paired general-practice control. When the trainer selects a target, both arms type the same assessment words around their respective practice blocks. The report counts target exposure, usable traces, eligible rewards and saved updates. The simulator holds motor behavior stationary across attempts.
+
+With the research dependencies and [fitted motor-v2 artifacts](analysis/MOTOR_V2.md#run-and-inspect-v2) available, run from the repository root:
+
+```sh
+export PYTHONPATH=backend:research
+backend/.venv/bin/python research/evaluate_live_practice.py
+```
+
+This runs 20 rounds for 16 Parkinson's-derived and 16 control-derived profiles by default. Set `--profiles-per-cohort`, `--rounds`, `--cohort`, `--seed`, or `--out` to change the run. By default, aggregate JSON goes to `data/processed/live_practice/`. Donor parameters, raw traces and the temporary database stay out of the report.
+
+The device stress runs use motor-v2's existing synthetic scenarios. Bounce Keys replay calls the production TypeScript filter and requires Node 24 or newer.
+
+```sh
+backend/.venv/bin/python research/evaluate_live_practice.py --cohort parkinsons \
+  --profiles-per-cohort 8 --rounds 15 --scenario bounce_fast --bounce-keys
+backend/.venv/bin/python research/evaluate_live_practice.py --cohort parkinsons \
+  --profiles-per-cohort 8 --rounds 15 --scenario os_repeat --suppress-repeats
+```
+
+See the [live practice evaluation](analysis/LIVE_PRACTICE_EVALUATION.md) for the reference results and evidence limits.
 
 ## Verification
 

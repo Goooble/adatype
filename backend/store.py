@@ -16,6 +16,17 @@ CREATE TABLE IF NOT EXISTS attempts (
     PRIMARY KEY (profile_id, id)
 );
 CREATE INDEX IF NOT EXISTS attempts_profile ON attempts(profile_id);
+CREATE TABLE IF NOT EXISTS issued_exercises (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    attempt_id TEXT
+);
+CREATE INDEX IF NOT EXISTS issued_exercises_profile ON issued_exercises(profile_id);
+CREATE TABLE IF NOT EXISTS adaptive_models (
+    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS bounce_profiles (
     profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
     payload TEXT NOT NULL
@@ -62,3 +73,39 @@ def history(connection, profile, limit=60):
         "SELECT id, payload FROM attempts WHERE profile_id = ? ORDER BY rowid DESC LIMIT ?",
         (profile, limit),
     )]
+
+
+GENERATED_ID_START = 1_000_000
+MAX_EXERCISE_ID = 2**53 - 1
+
+
+def issue_exercise(connection, profile, prompt):
+    cursor = connection.execute(
+        "INSERT INTO issued_exercises(profile_id, payload) VALUES (?, ?)",
+        (profile, json.dumps(prompt)),
+    )
+    return GENERATED_ID_START + cursor.lastrowid
+
+
+def issued_exercise(connection, profile, exercise_id):
+    row = connection.execute(
+        "SELECT payload, attempt_id FROM issued_exercises WHERE profile_id = ? AND id = ?",
+        (profile, exercise_id - GENERATED_ID_START),
+    ).fetchone()
+    return (json.loads(row["payload"]), row["attempt_id"]) if row else (None, None)
+
+
+def claim_exercise(connection, profile, exercise_id, attempt_id):
+    connection.execute("UPDATE issued_exercises SET attempt_id = ? WHERE profile_id = ? AND id = ?",
+                       (attempt_id, profile, exercise_id - GENERATED_ID_START))
+
+
+def adaptive_model(connection, profile):
+    row = connection.execute("SELECT payload FROM adaptive_models WHERE profile_id = ?", (profile,)).fetchone()
+    return json.loads(row["payload"]) if row else None
+
+
+def save_adaptive_model(connection, profile, model):
+    connection.execute("INSERT INTO adaptive_models VALUES (?, ?) "
+                       "ON CONFLICT(profile_id) DO UPDATE SET payload = excluded.payload",
+                       (profile, json.dumps(model)))

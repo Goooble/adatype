@@ -102,7 +102,7 @@ def exact_matches(target, observed, *, prefix):
             if len(positions) == 1 and None not in positions}
 
 
-def physical_text(events):
+def physical_text(events, *, replay=None):
     """Keep suppressed glyphs in the physical text and follow direct tail repairs."""
     tokens, shown, erased = [], [], set()
     pending = None
@@ -133,19 +133,25 @@ def physical_text(events):
             if edit["after"] != displayed:
                 return tokens, erased, True
             if name == "correction":
+                if replay is not None:
+                    replay["corrections"][index] = tuple(token for token in shown[start:end] if token is not None)
                 shown[start:end] = [None] * len(inserted)
             elif name == "insertText" and not removed and start == len(shown):
                 if pending and inserted == pending[1]:
                     index, glyph, repeat = pending
-                    if not repeat:
+                    if not repeat or replay is not None:
                         tokens.append((index, glyph))
-                    shown.append(None if repeat else index)
+                        shown.append(index)
+                    else:
+                        shown.append(None)
                 else:
                     return tokens, erased, True
             elif name == "deleteContentBackward" and not inserted and end == len(shown) and len(removed) == 1:
                 token = shown.pop()
                 if token is not None:
                     erased.add(token)
+                    if replay is not None:
+                        replay["erased_at"][token] = index
             else:
                 return tokens, erased, True
             pending = None
