@@ -13,9 +13,10 @@ import { pilotCode, pilotCsv, pilotPlan } from './pilot';
 import type { PilotOrder, PilotScore } from './pilot';
 import { readTypingArea, selectTypingArea, TypingArea, writeTypingArea } from './TypingArea';
 import { AidSwitch, Icon, LetterTokens } from './SettingsControls';
+import { TypingFeatures } from './TypingFeatures';
 import './styles.css';
 
-type Mode = 'practice' | 'editor' | 'progress';
+type Mode = 'practice' | 'editor' | 'progress' | 'features';
 type SettingsTab = 'general' | 'aids' | 'target';
 type PhraseMode = 'adaptive' | 'general';
 type Preset = 'default' | 'custom' | 'relaxed';
@@ -25,6 +26,7 @@ const workspaces = [
   ['practice', 'Practice', 'practice', '1'],
   ['editor', 'Free Typing', 'keyboard', '2'],
   ['progress', 'Progress', 'progress', '3'],
+  ['features', 'Features', 'features', '4'],
 ] as const;
 
 const settingsTabs = [
@@ -1027,12 +1029,13 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
         <div className="practice-column">
           <section className="panel workbench" aria-labelledby="workspace-title">
           <h2 id="workspace-title">{pilot ? 'Supervised usability pilot' : isPractice ? 'Typing practice' :
-            mode === 'editor' ? 'Free typing' : 'Your progress'}</h2>
+            mode === 'editor' ? 'Free typing' : mode === 'features' ? 'Typing features' : 'Your progress'}</h2>
           {mode === 'progress' && demoProfile && <p className="muted">This profile includes simulated practice history.</p>}
           {pilotDone ? <>
             <p>Session complete. Download the scores to share with the facilitator.</p>
             <div className="actions"><button ref={nextButton} className="primary" onClick={exportScores}>Download pilot scores</button></div>
-          </> : mode === 'progress' ? (
+          </> : mode === 'features' ? <TypingFeatures key={profile} profile={profile} onProfile={() => openSettings(true)} />
+          : mode === 'progress' ? (
             <>
               <p className="muted">An attempt is assisted when AdaType applies a word correction or filters a keypress.</p>
               {progress.length > 0 && <button className="export-scores" disabled={busy} onClick={exportScores}>Export scores (CSV)</button>}
@@ -1292,7 +1295,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <dialog ref={help} className="settings-help" aria-labelledby="settings-help-title">
             <h2 id="settings-help-title">Help &amp; shortcuts</h2>
             <dl>
-              <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Open Practice, Free Typing, or Progress when outside a text field.</dd></div>
+              <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Open Practice, Free Typing, Progress, or Features when outside a text field.</dd></div>
               <div><dt><kbd>Enter</kbd></dt><dd>Finish the current phrase, or skip before you start typing.</dd></div>
               <div><dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Tab</kbd></dt><dd>Move through word suggestions and apply the selected word.</dd></div>
             </dl>

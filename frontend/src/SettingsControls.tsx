@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 const glyphs = {
   practice: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><path d="M12 12h.01" /></>,
   keyboard: <><rect x="2.5" y="5.5" width="19" height="13" rx="2" /><path d="M6 9h.01m4 0h.01m4 0h.01m4 0h.01M6 12.5h.01m4 0h.01m4 0h.01m4 0h.01M8 15.5h8" /></>,
+  features: <><rect x="3.5" y="3.5" width="17" height="17" rx="2" /><path d="M3.5 12h17M12 3.5v17" /></>,
   progress: <path d="M5 19v-5m7 5V9m7 10V4" />,
   profile: <><circle cx="12" cy="7.5" r="3.3" /><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2" /></>,
   settings: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2.5" fill="var(--icon-surface, var(--paper))" /><circle cx="15" cy="17" r="2.5" fill="var(--icon-surface, var(--paper))" /></>,

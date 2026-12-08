@@ -2,7 +2,7 @@ import unittest
 from uuid import uuid4
 
 from adaptive_practice import (
-    cholesky, choose, evidence_and_reward, forward_solve, infer, measure, new_model,
+    cholesky, choose, evidence_and_reward, feature_summary, forward_solve, infer, measure, new_model,
     read_trace, reward_for, score, update,
 )
 from practice_words import OFFLINE_PROMPTS, VOCABULARY_SIZE, WordPool, vocabulary
@@ -54,6 +54,28 @@ class Trace:
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_feature_summary_uses_only_recent_live_evidence(self):
+        wrong, _ = evidence_and_reward("cat", Trace().type("cot").payload(), None, "manual")
+        extra, _ = evidence_and_reward("cat", Trace().type("caxt").payload(), None, "manual")
+        correct, _ = evidence_and_reward("cat", Trace().type("cat").payload(), None, "manual")
+        summary = feature_summary([
+            {"timing_method": "simulated", "adaptive_evidence": wrong},
+            {"timing_method": "first_input"},
+            {"adaptive_evidence": wrong},
+            {"adaptive_evidence": extra},
+            {"adaptive_evidence": correct},
+        ])
+        self.assertEqual(summary["attempts"], 3)
+        letters = {key["letter"]: key for key in summary["keys"]}
+        self.assertEqual((letters["a"]["errors"], letters["a"]["attempted"]), (1, 3))
+        self.assertEqual(letters["a"]["hold"], {"samples": 2, "median_ms": 40})
+        self.assertEqual(letters["z"]["hold"], {"samples": 0, "median_ms": None})
+        transitions = {row["pair"]: row["gap"] for row in summary["transitions"]}
+        self.assertEqual(transitions["at"], {"samples": 1, "median_ms": 110})
+        self.assertEqual(summary["insertions"], [{"pair": "at", "letter": "x", "count": 1, "opportunities": 2}])
+        many = feature_summary([{"adaptive_evidence": correct}] * (summary["attempt_limit"] + 1))
+        self.assertEqual(many["attempts"], summary["attempt_limit"])
+
     def test_autocorrected_and_directly_repaired_substitutions(self):
         trace = Trace().type("cot")
         trace.edit("correction", 0, "cot", "cat")

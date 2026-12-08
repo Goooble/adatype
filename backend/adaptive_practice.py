@@ -301,7 +301,7 @@ class Weakness:
     reference: float = 0
 
 
-def infer(rows):
+def pool_evidence(rows):
     n, errors, contexts = Counter(), Counter(), Counter()
     samples = defaultdict(list)
     for row in rows:
@@ -311,6 +311,53 @@ def infer(rows):
         for key, values in row["samples"].items():
             samples[key].extend(values)
 
+    return n, errors, contexts, samples
+
+
+def recent_evidence(history):
+    return [row["adaptive_evidence"] for row in history
+            if row.get("adaptive_evidence", {}).get("version") == 1
+            and row.get("timing_method") != "simulated"][:HISTORY_LIMIT]
+
+
+def feature_summary(history):
+    evidence = recent_evidence(history)
+    n, errors, contexts, samples = pool_evidence(evidence)
+
+    def timing(key):
+        values = samples.get(key, [])
+        return {"samples": len(values), "median_ms": median(values) if values else None}
+
+    keys = [{
+        "letter": key,
+        "attempted": n["error:" + key],
+        "errors": errors["error:" + key],
+        "repeat_opportunities": n["repeat:" + key],
+        "repeats": errors["repeat:" + key],
+        "hold": timing("hold:" + key),
+    } for key in "abcdefghijklmnopqrstuvwxyz"]
+    insertions = Counter()
+    for feature, count in errors.items():
+        if feature.startswith("insert:"):
+            _, glyph, pair = feature.split(":")
+            insertions[pair, glyph] += count
+
+    return {
+        "attempts": len(evidence),
+        "attempt_limit": HISTORY_LIMIT,
+        "keys": keys,
+        "transitions": [
+            {"pair": pair, "gap": timing("gap:" + pair)} for pair in sorted(contexts)
+        ],
+        "insertions": [
+            {"pair": pair, "letter": glyph, "count": count, "opportunities": contexts[pair]}
+            for (pair, glyph), count in sorted(insertions.items(), key=lambda row: (-row[1], row[0]))
+        ],
+    }
+
+
+def infer(rows):
+    n, errors, contexts, samples = pool_evidence(rows)
     weaknesses = []
     reliable_repeats = set()
     for kind in ("error", "repeat", "insert"):
@@ -392,9 +439,8 @@ def exposure_share(target, words):
 
 
 def choose(history, model, avoid="", skipped=""):
-    evidence = [row["adaptive_evidence"] for row in history
-                if row.get("adaptive_evidence", {}).get("version") == 1 and row.get("timing_method") != "simulated"]
-    weaknesses, pace = infer(evidence[:HISTORY_LIMIT])
+    evidence = recent_evidence(history)
+    weaknesses, pace = infer(evidence)
     recent = [row["issued"] for row in history if row.get("issued")][:RECENT_PROMPTS]
     pool = WordPool(avoid, skipped.split() + [word for prompt in recent for word in prompt["text"].split()])
     recent_words = [word for prompt in recent for word in prompt["practice_words"]]

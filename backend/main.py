@@ -305,6 +305,14 @@ def progress(profile: UUID):
              "finished_at_ms": row.get("finished_at_ms"), **row["metrics"]} for row in reversed(rows)]
 
 
+@app.get(PROFILE + "/{profile}/typing-features")
+def typing_features(profile: UUID):
+    with database() as connection:
+        require_profile(connection, str(profile))
+        rows = history(connection, str(profile))
+    return adaptive_practice.feature_summary(rows)
+
+
 @app.post(PROFILE + "/{profile}/correction")
 def suggest(profile: UUID, request: CorrectionRequest):
     profile_id = str(profile)
