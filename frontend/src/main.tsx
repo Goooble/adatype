@@ -210,7 +210,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setBounceSettings({ owner: profile, data });
       setStatus(action === 'reset' ? 'Bounce Keys personalization reset.'
         : action === 'recalibrate' ? data.recent === 'updated' ? 'Bounce Keys thresholds updated.'
-          : data.recent === 'kept' ? 'Validation kept your Bounce Keys thresholds.' : 'Waiting for fresh practice evidence.'
+          : data.recent === 'kept' ? 'Calibration kept your Bounce Keys thresholds.' : 'Waiting for fresh practice evidence.'
           : action === 'enable' ? 'Bounce Keys enabled.' : 'Bounce Keys disabled.');
     } catch {
       setStatus('Bounce Keys settings could not be saved.');
@@ -597,7 +597,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       }
       setSavedAttempt(undefined);
       setResult(metrics);
-      setStatus('Attempt saved.');
+      setStatus(bounce?.recent === 'updated' ? 'Attempt saved. Bounce Keys thresholds updated for the next phrase.' : 'Attempt saved.');
     } catch {
       const inBrowser = readScores(profile).some(score => score.attempt_id === payload.id);
       setStatus(inBrowser
@@ -864,14 +864,14 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <label className="checkbox"><input type="checkbox" checked={configuredBounce.enabled} aria-describedby="bounce-help"
             disabled={busy || (isPractice && started && !result)}
             onChange={event => void changeBounce(event.target.checked ? 'enable' : 'disable')} /> Enable Bounce Keys</label>
-          <p id="bounce-help" className="muted setting-help">When enabled, filters quick separate presses of the same key. Recorded practice checks whether a different threshold helps.</p>
+          <p id="bounce-help" className="muted setting-help">When enabled, filters quick separate presses of the same key. After each recorded phrase, AdaType recalculates thresholds from your repeat observations.</p>
           {profile && <details className="bounce-details">
             <summary>Calibration details</summary>
             <p>{configuredBounce.intentional} likely intentional and {configuredBounce.accidental} likely accidental repeat observations.
               {' '}{Object.keys(configuredBounce.keys).length} keys have their own threshold.</p>
             <p>{configuredBounce.likely_accidental_filtered} likely accidental repeats filtered in recorded practice.</p>
-            <p>{configuredBounce.personal_ms === null ? 'The global default applies until there is enough evidence.'
-              : 'Personal thresholds use your practice observations and are checked on later attempts.'}</p>
+            <p>{configuredBounce.personal_ms === null ? 'Keys without a personal threshold use the global default.'
+              : 'Personal thresholds are recalculated after each recorded phrase with new repeat observations.'}</p>
             <div className="actions">
               <button disabled={busy || (isPractice && started && !result)} onClick={() => void changeBounce('recalibrate')}>Recalibrate</button>
               <button disabled={busy || (isPractice && started && !result)} onClick={() => {

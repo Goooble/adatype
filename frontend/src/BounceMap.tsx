@@ -32,7 +32,7 @@ export function BounceMap({ profile, hasProfile, recording }: {
     : !hasProfile ? 'Enable a local profile to calibrate'
     : !recording ? 'Practice recording is off'
     : profile.recent === 'updated' ? 'Thresholds updated for the next attempt'
-    : profile.recent === 'kept' ? 'Validation kept the current thresholds' : 'Collecting calibration evidence';
+    : profile.recent === 'kept' ? 'Calibration kept the current thresholds' : 'Collecting calibration evidence';
 
   function renderKey({ code, label }: Keycap) {
     const { ms, source } = resolveThreshold(profile, code);

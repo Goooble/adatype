@@ -84,7 +84,7 @@ def simulate(target, profile, seed, alternative=False):
 
 def demo_bounce_attempts(target):
     """Construct practice traces with deliberate doubles and distinct bounce gaps."""
-    extra_gaps = {0: 85, target.index("l"): 65, target.index("r"): 40}
+    extra_gaps = {0: 58, target.index("l"): 45, target.index("r"): 40}
     for attempt in range(15):
         events, trace = [], []
         typed = ""
@@ -109,7 +109,7 @@ def demo_bounce_attempts(target):
         for index, key in enumerate(target):
             # A deliberate OO is faster than the staged T/L bounces, so
             # extending the global window would block intentional input.
-            gap = 53 if key == "o" and index and target[index - 1] == "o" else 125
+            gap = 47 if key == "o" and index and target[index - 1] == "o" else 125
             stroke(key, gap + attempt % 3)
             if index in extra_gaps:
                 stroke(key, extra_gaps[index] + attempt % 3)
