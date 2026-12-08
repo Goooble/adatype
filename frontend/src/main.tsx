@@ -12,9 +12,28 @@ import { localMetrics } from './practice';
 import { pilotCode, pilotCsv, pilotPlan } from './pilot';
 import type { PilotOrder, PilotScore } from './pilot';
 import { readTypingArea, selectTypingArea, TypingArea, writeTypingArea } from './TypingArea';
+import { AidSwitch, Icon, LetterTokens } from './SettingsControls';
 import './styles.css';
 
 type Mode = 'practice' | 'editor' | 'progress';
+type SettingsTab = 'general' | 'aids' | 'target';
+type PhraseMode = 'adaptive' | 'general';
+type Preset = 'default' | 'custom' | 'relaxed';
+type Preferences = { autocorrect: boolean; suppress: boolean; bounce: boolean; avoid: string; phraseMode: PhraseMode };
+
+const workspaces = [
+  ['practice', 'Practice', 'practice', '1'],
+  ['editor', 'Free Typing', 'keyboard', '2'],
+  ['progress', 'Progress', 'progress', '3'],
+] as const;
+
+const settingsTabs = [
+  ['general', 'General', 'settings'],
+  ['aids', 'Input Aids', 'keyboard'],
+  ['target', 'Target', 'practice'],
+] as const;
+
+const presets = [['default', 'Default'], ['custom', 'Customized'], ['relaxed', 'Relaxed']] as const;
 type SavedAttempt = {
   id: string;
   phrase_id: number;
@@ -107,6 +126,16 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [bounceSettings, setBounceSettings] = useState({ owner: '', data: initialBounce });
   const [filtered, setFiltered] = useState(0);
   const [avoid, setAvoid] = useState('');
+  const [phraseMode, setPhraseMode] = useState<PhraseMode>('adaptive');
+  const [phraseNumber, setPhraseNumber] = useState(1);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [contrast, setContrast] = useState(() => !pilot && localStorage.getItem('adatype-contrast') === 'on');
+  const [preferencesPreset, setPreferencesPreset] = useState<{ owner: string; name: Preset }>();
+  const customPreferences = useRef<{ owner: string; settings: Preferences } | undefined>(undefined);
+  const sidebar = useRef<HTMLElement>(null);
+  const profileEdit = useRef<HTMLButtonElement>(null);
+  const help = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<Metrics>();
   const [savedAttempt, setSavedAttempt] = useState<SavedAttempt>();
   const [pasted, setPasted] = useState(false);
@@ -149,6 +178,11 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const loadedBounce = bounceSettings.owner === profile ? bounceSettings.data : initialBounce;
   const configuredBounce = profile ? loadedBounce : { ...loadedBounce, enabled: guestBounceEnabled };
   const activeBounce = mode === 'practice' ? practiceBounce.current ?? configuredBounce : configuredBounce;
+  const settingsLocked = busy || (mode === 'practice' && started && !result);
+  const effectivePhraseMode = profile ? phraseMode : 'general';
+  const preset = preferencesPreset?.owner === profile ? preferencesPreset.name :
+    autocorrect === Boolean(profile) && !suppress && !configuredBounce.enabled && !avoid && phraseMode === 'adaptive'
+      ? 'default' : 'custom';
 
   useEffect(() => {
     if (!pilot) localStorage.setItem(autocorrectKey, autocorrect ? 'on' : 'off');
@@ -237,7 +271,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       const enabled = action === 'enable';
       localStorage.setItem(guestBounceKey, enabled ? 'on' : 'off');
       setGuestBounceEnabled(enabled);
-      return;
+      return true;
     }
     setBusy(true);
     try {
@@ -248,11 +282,49 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
         : action === 'recalibrate' ? data.recent === 'updated' ? 'Bounce Keys thresholds updated.'
           : data.recent === 'kept' ? 'Calibration kept your Bounce Keys thresholds.' : 'Waiting for fresh practice evidence.'
           : action === 'enable' ? 'Bounce Keys enabled.' : 'Bounce Keys disabled.');
+      return true;
     } catch {
       setStatus('Bounce Keys settings could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  function markCustomized() {
+    setPreferencesPreset({ owner: profile, name: 'custom' });
+  }
+
+  async function applyPreset(name: Preset) {
+    if (settingsLocked) return;
+    const currentSettings = { autocorrect, suppress, bounce: configuredBounce.enabled, avoid, phraseMode };
+    const saved = customPreferences.current;
+    const customized = preset !== 'custom' && saved?.owner === profile ? saved.settings : currentSettings;
+    customPreferences.current = { owner: profile, settings: customized };
+    const settings: Preferences = name === 'custom' ? customized : {
+      autocorrect: name === 'relaxed' || Boolean(profile),
+      suppress: name === 'relaxed',
+      bounce: name === 'relaxed',
+      avoid: name === 'default' ? '' : avoid,
+      phraseMode: name === 'default' ? 'adaptive' : phraseMode,
+    };
+    if ((settings.bounce !== configuredBounce.enabled || bounceSettings.owner !== profile) &&
+      !await changeBounce(settings.bounce ? 'enable' : 'disable')) return;
+    cancelCorrections();
+    boundary('assistance-settings');
+    setAutocorrect(settings.autocorrect);
+    setSuppress(settings.suppress);
+    setAvoid(settings.avoid);
+    setPhraseMode(settings.phraseMode);
+    setPreferencesPreset({ owner: profile, name });
+  }
+
+  function openSettings(showProfile = false) {
+    if (showProfile) {
+      setSettingsTab('general');
+      setProfileOpen(true);
+    }
+    requestAnimationFrame(() => (showProfile ? profileEdit.current : sidebar.current)?.focus());
   }
 
   function cancelCorrections() {
@@ -309,12 +381,12 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     // Let an abandoned mount cancel before issuing a prompt.
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void next(profile);
+      if (!cancelled) void next(profile, exercise.id, false);
     });
     return () => { cancelled = true; };
   }, [pilot, mode, profile]);
 
-  async function next(id = profile, skip = exercise.id) {
+  async function next(id = profile, skip = exercise.id, advance = true) {
     const request = ++operation.current;
     setBusy(true);
     setStatus('');
@@ -323,7 +395,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       const available = starter.filter(item => ![...avoid].some(key => item.text.includes(key)));
       const guestExercise = available.find(item => item.id > skip) ?? available[0];
       let chosen: Exercise | undefined = guestExercise;
-      if (id) {
+      if (id && phraseMode === 'adaptive') {
         try {
           chosen = await api<Exercise>(`/${id}/exercise?${params}`, 'POST');
         } catch (error) {
@@ -336,6 +408,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       if (operation.current !== request) return;
       reset();
       setExercise(chosen);
+      if (advance) setPhraseNumber(number => number + 1);
       requestAnimationFrame(() => field.current?.focus());
     } catch (error) {
       if (operation.current === request) setStatus(error instanceof Error ? error.message : 'Could not load a prompt.');
@@ -660,7 +733,11 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     if (mode === 'practice' && event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
       if (event.currentTarget.isContentEditable) {
         event.preventDefault();
-        if (current.current.trim() && !completed.current && !busy) void finishPractice();
+        if (!completed.current && !busy && !event.repeat &&
+          !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (current.current.trim()) void finishPractice();
+          else if (!pilot && !started) void next();
+        }
       }
       return;
     }
@@ -840,9 +917,27 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     if (current.current && !result && !window.confirm('Leave this screen and discard the current text?')) return;
     setStatus('');
     reset();
+    if (nextMode === 'practice') setPhraseNumber(1);
     setMode(nextMode);
     if (nextMode === 'progress') await loadProgress();
   }
+
+  useEffect(() => {
+    if (pilot || busy) return;
+    function workspaceShortcut(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        help.current?.open || event.target instanceof Element &&
+          event.target.closest('input, textarea, select, [contenteditable], dialog')) return;
+      const destination = workspaces.find(([, , , shortcut]) => shortcut === event.key);
+      if (destination) {
+        event.preventDefault();
+        void switchMode(destination[0]);
+      }
+    }
+    window.addEventListener('keydown', workspaceShortcut);
+    return () => window.removeEventListener('keydown', workspaceShortcut);
+  });
 
   async function loadProgress(id = profile) {
     const browserHistory = [...readScores(''), ...(id ? readScores(id) : [])];
@@ -893,16 +988,30 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const isPractice = mode === 'practice';
   const liveWpm = !pasted && liveElapsed >= 1000 ? Math.round(text.trim().length * 12000 / liveElapsed) : null;
   return (
-    <main>
+    <main className={contrast ? 'high-contrast' : undefined}>
       <header className="masthead">
         <div className="brand"><span className="mark" aria-hidden="true">Aa</span><h1>AdaType</h1></div>
-        {!pilot && <nav aria-label="Workspace">
-          {([['practice', 'Practice'], ['editor', 'Free typing'], ['progress', 'Progress']] as const).map(([id, name]) =>
-            <button key={id} aria-current={mode === id ? 'page' : undefined} disabled={busy} onClick={() => void switchMode(id)}>
-              {name}
-            </button>
-          )}
-        </nav>}
+        {!pilot && <>
+          <nav className="workspace-nav" aria-label="Workspace">
+            {workspaces.map(([id, name, icon, shortcut]) =>
+              <button key={id} aria-current={mode === id ? 'page' : undefined} aria-keyshortcuts={shortcut}
+                disabled={busy} onClick={() => void switchMode(id)}>
+                <Icon name={icon} /><span>{name}</span><kbd aria-hidden="true">{shortcut}</kbd>
+              </button>
+            )}
+          </nav>
+          <div className="utility-actions" role="group" aria-label="Workspace controls">
+            <button className="icon-button" aria-label="Local profile" title="Local profile"
+              onClick={() => openSettings(true)}><Icon name="profile" /></button>
+            <button className="icon-button" aria-label="Quick settings" title="Quick settings"
+              onClick={() => openSettings()}><Icon name="settings" /></button>
+            <button className="icon-button" aria-label="Higher contrast" aria-pressed={contrast} title="Toggle higher contrast"
+              onClick={() => {
+                localStorage.setItem('adatype-contrast', contrast ? 'off' : 'on');
+                setContrast(!contrast);
+              }}><Icon name="contrast" /></button>
+          </div>
+        </>}
       </header>
       <div className="workspace">
         <div className="practice-column">
@@ -961,7 +1070,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
             </p>}
             {mode === 'editor' && <p className="editor-intro">Try the same word correction on your own writing, without a practice prompt or score.</p>}
             <label id="typing-label" onClick={() => field.current?.focus()}>{isPractice ? 'Type the phrase above' : 'Your text'}</label>
-            {isPractice && <p id="timing-help" className="muted setting-help">Timing starts when you type. Press Enter in the typing field when you’re ready to finish.</p>}
+            {isPractice && <p id="timing-help" className="muted setting-help">Timing starts when you type. Press Enter to finish{!pilot && ' or skip before you start'}.</p>}
             <TypingArea field={field} value={text} suggestions={candidate} onChoose={chooseSuggestion}
               onInput={change} onKeyDown={keyDown} onKeyUp={keyUp}
               onBlur={() => { closeSuggestions(); firstKey.current = null; record('boundary', 'blur'); boundary('blur'); }}
@@ -999,8 +1108,9 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                   } else {
                     void next();
                   }
-                }}>{started ? 'Restart' : 'Skip phrase'}</button>}
+                }}>{started ? 'Restart' : <>Skip phrase <kbd aria-hidden="true">Enter ↵</kbd></>}</button>}
               </>}
+              <span className="phrase-count">{pilot ? `Phrase ${pilotIndex + 1} of ${plan.length}` : `Phrase ${phraseNumber}`}</span>
             </div>}
             {result && <section className="attempt-result" aria-label="Attempt results"><h3>Attempt complete</h3><Score metrics={result} timed={!pasted} />
               {filtered > 0 && <p>{filtered} {filtered === 1 ? 'press' : 'presses'} filtered by Bounce Keys.</p>}
@@ -1018,80 +1128,155 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
           <p>You can pause, skip a phrase, or stop at any point. Scores stay in this tab until you download them.</p>
           {!pilotDone && <button disabled={!pilotScores.length} onClick={exportScores}>Download partial scores</button>}
           <p><a href={window.location.pathname}>Exit to ordinary practice</a></p>
-        </aside> : <aside className="panel settings" aria-labelledby="settings-title">
-          <h2 id="settings-title">{mode === 'editor' ? 'Typing settings' : 'Practice settings'}</h2>
-          <label className="checkbox"><input type="checkbox" checked={autocorrect} aria-describedby="assistance-help" disabled={busy}
-            onChange={event => {
-              cancelCorrections();
-              boundary('assistance-settings');
-              setAutocorrect(event.target.checked);
-            }} /> Autocorrect</label>
-          <p id="assistance-help" className="muted setting-help">Applies high-confidence fixes when you finish a word. Use ↑ or ↓ and Tab to apply a suggestion, or Space to keep typing.</p>
-          <label className="checkbox"><input type="checkbox" checked={suppress} aria-describedby="repeat-help"
-            onChange={event => {
-              boundary('assistance-settings');
-              setSuppress(event.target.checked);
-            }} /> Ignore held-key repeats</label>
-          <p id="repeat-help" className="muted setting-help">Filters extra letters generated by holding down a key.</p>
-          <label className="checkbox"><input type="checkbox" checked={configuredBounce.enabled} aria-describedby="bounce-help"
-            disabled={busy || (isPractice && started && !result)}
-            onChange={event => void changeBounce(event.target.checked ? 'enable' : 'disable')} /> Enable Bounce Keys</label>
-          <p id="bounce-help" className="muted setting-help">When enabled, filters quick separate presses of the same key. After each recorded phrase, AdaType recalculates thresholds from your repeat observations.</p>
-          {profile && <details className="bounce-details">
-            <summary>Calibration details</summary>
-            <p>{configuredBounce.intentional} likely intentional and {configuredBounce.accidental} likely accidental repeat observations.
-              {' '}{Object.keys(configuredBounce.keys).length} keys have their own threshold.</p>
-            <p>{configuredBounce.likely_accidental_filtered} likely accidental repeats filtered in recorded practice.</p>
-            <p>{configuredBounce.personal_ms === null ? 'Keys without a personal threshold use the global default.'
-              : 'Personal thresholds are recalculated after each recorded phrase with new repeat observations.'}</p>
-            <div className="actions">
-              <button disabled={busy || (isPractice && started && !result)} onClick={() => void changeBounce('recalibrate')}>Recalibrate</button>
-              <button disabled={busy || (isPractice && started && !result)} onClick={() => {
-                if (window.confirm('Reset Bounce Keys thresholds and recorded calibration evidence?')) void changeBounce('reset');
-              }}>Reset personalization</button>
+        </aside> : <aside ref={sidebar} tabIndex={-1} className="panel settings settings-workspace" aria-labelledby="settings-title">
+          <div className="settings-heading">
+            <h2 id="settings-title">{mode === 'editor' ? 'Typing Settings' : 'Practice Settings'}</h2>
+            <div className="preset-options" role="group" aria-label="Practice preset">
+              {presets.map(([id, label]) => <button type="button" key={id} aria-pressed={preset === id}
+                disabled={settingsLocked} onClick={() => void applyPreset(id)}>{label}</button>)}
             </div>
-          </details>}
-          <label htmlFor="avoid">Letters to avoid</label>
-          <input id="avoid" aria-describedby="avoid-help" value={avoid} onChange={event => setAvoid([...new Set(event.target.value.toLowerCase().replace(/[^a-z]/g, ''))].join(''))} />
-          <p id="avoid-help" className="muted setting-help">Exclude these letters from future prompts.</p>
-          <div className="profile">
-            <h3>{demoProfile ? 'Demo profile' : 'Local profile'}</h3>
-            {demoProfile && <p className="muted">Includes simulated practice attempts for Bounce Keys calibration.</p>}
-            <p className="muted">{profile ? 'Recording saves practice summaries and physical key timing to your local profile. A copy of each new score also stays in this browser.' :
-              'Guest practice can save scores in this browser. Enable a local profile for adaptive practice and personalized correction.'}</p>
-            {profile ? <>
-              <label className="checkbox"><input type="checkbox" checked={recording}
-                disabled={busy || (isPractice && started && !result)}
-                onChange={event => setPracticeRecording(event.target.checked)} /> Record practice and save results</label>
-              <button disabled={busy || (isPractice && started && !result)} onClick={() => void remove()}>Delete profile</button>
-              <div className="actions">
-                {!demoProfile && <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
-                  onClick={() => void enable(true)}>Load demo profile</button>}
-                {demoProfile && localStorage.getItem(savedLocalProfileKey) &&
-                  <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
-                    onClick={() => void returnToLocalProfile()}>Return to local profile</button>}
-              </div>
-            </> :
-              <>
-                <label className="checkbox"><input type="checkbox" checked={guestRecording}
-                  disabled={busy || (isPractice && started && !result)}
-                  onChange={event => {
-                    const enabled = event.target.checked;
-                    localStorage.setItem(guestRecordingKey, enabled ? 'on' : 'off');
-                    setGuestRecording(enabled);
-                  }} /> Save guest scores in this browser</label>
-                <div className="actions">
-                  <button disabled={busy || (isPractice && started && !result)} onClick={() => void enable()}>Enable local profile</button>
-                  <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
-                    onClick={() => void enable(true)}>Load demo profile</button>
-                </div>
-              </>}
-            {mode === 'progress' && readScores('').length > 0 && <button className="clear-scores" disabled={busy} onClick={() => {
-              if (!window.confirm('Clear all guest scores saved in this browser?')) return;
-              clearScores('');
-              void loadProgress();
-            }}>Clear guest scores</button>}
           </div>
+          <div className="settings-tabs" role="tablist" aria-label="Settings sections"
+            onKeyDown={event => {
+              const index = settingsTabs.findIndex(([id]) => id === settingsTab);
+              const last = settingsTabs.length - 1;
+              const target = { ArrowLeft: (index + last) % settingsTabs.length,
+                ArrowRight: (index + 1) % settingsTabs.length, Home: 0, End: last }[event.key];
+              if (target === undefined) return;
+              event.preventDefault();
+              const id = settingsTabs[target][0];
+              setSettingsTab(id);
+              document.getElementById(`settings-tab-${id}`)?.focus();
+            }}>
+            {settingsTabs.map(([id, name, icon]) => <button key={id} type="button" role="tab" id={`settings-tab-${id}`}
+              aria-selected={settingsTab === id} tabIndex={settingsTab === id ? 0 : -1} aria-controls="settings-panel"
+              onClick={() => setSettingsTab(id)}><Icon name={icon} />{name}</button>)}
+          </div>
+          <div id="settings-panel" className="settings-body" role="tabpanel" tabIndex={0}
+            aria-labelledby={`settings-tab-${settingsTab}`}>
+            {settingsTab !== 'target' && <section className="settings-card">
+              <h3>Assistance &amp; aids</h3>
+              <AidSwitch label="Autocorrect" checked={autocorrect} disabled={busy}
+                description="Applies high-confidence fixes at the end of a word. Use ↑ or ↓ and Tab to apply a suggestion, or Space to keep typing."
+                onChange={enabled => {
+                  cancelCorrections();
+                  boundary('assistance-settings');
+                  setAutocorrect(enabled);
+                  markCustomized();
+                }} />
+              <AidSwitch label="Ignore held-key repeats" checked={suppress} disabled={busy}
+                description="Filters extra letters generated by holding down a key."
+                onChange={enabled => {
+                  boundary('assistance-settings');
+                  setSuppress(enabled);
+                  markCustomized();
+                }} />
+              <AidSwitch label="Bounce Keys" checked={configuredBounce.enabled} disabled={settingsLocked}
+                description="Filters quick, separate presses of the same key. A local profile can learn thresholds from recorded practice."
+                onChange={async enabled => {
+                  if (await changeBounce(enabled ? 'enable' : 'disable')) markCustomized();
+                }} />
+              {settingsTab === 'aids' && (profile ? <details className="bounce-details">
+                <summary>Calibration details</summary>
+                <p>{configuredBounce.intentional} likely intentional and {configuredBounce.accidental} likely accidental repeat observations.
+                  {' '}{Object.keys(configuredBounce.keys).length} keys have their own threshold.</p>
+                <p>{configuredBounce.likely_accidental_filtered} likely accidental repeats filtered in recorded practice.</p>
+                <p>{configuredBounce.personal_ms === null ? 'Keys without a personal threshold use the global default.'
+                  : 'Personal thresholds are recalculated after each recorded phrase with new repeat observations.'}</p>
+                <div className="actions">
+                  <button disabled={settingsLocked} onClick={() => void changeBounce('recalibrate')}>Recalibrate</button>
+                  <button disabled={settingsLocked} onClick={() => {
+                    if (window.confirm('Reset Bounce Keys thresholds and recorded calibration evidence?')) void changeBounce('reset');
+                  }}>Reset personalization</button>
+                </div>
+              </details> : <p className="settings-note">Guest practice uses the global Bounce Keys threshold.</p>)}
+            </section>}
+            {settingsTab !== 'aids' && <section className="settings-card target-card">
+              <h3>Phrase selection</h3>
+              <label htmlFor="phrase-mode">Next phrase mode</label>
+              <div className="phrase-select">
+                <Icon name="settings" />
+                <select id="phrase-mode" value={effectivePhraseMode} aria-describedby="phrase-mode-help"
+                  disabled={!profile || busy}
+                  onChange={event => {
+                    setPhraseMode(event.target.value === 'general' ? 'general' : 'adaptive');
+                    markCustomized();
+                  }}>
+                  <option value="adaptive">Adaptive practice</option>
+                  <option value="general">General practice</option>
+                </select>
+                <Icon name="chevron" />
+              </div>
+              <p className="settings-note" id="phrase-mode-help">{!profile ? 'Enable a local profile to use adaptive practice.'
+                : effectivePhraseMode === 'adaptive' ? 'Uses recorded typing patterns to choose what to practice.'
+                : 'Rotates through standard prompts.'}</p>
+              <LetterTokens value={avoid} onChange={letters => { setAvoid(letters); markCustomized(); }} />
+            </section>}
+            {settingsTab === 'general' && <section className="settings-card">
+              <h3>Preferences &amp; profile</h3>
+              <div className="profile-summary">
+                <span className="profile-avatar"><Icon name="profile" /></span>
+                <div><strong>Local profile</strong><span>{demoProfile ? 'Demo profile' : profile ? 'Local practice profile' : 'Default Guest Profile'}</span></div>
+                <button ref={profileEdit} className="icon-button" type="button" aria-label="Manage local profile"
+                  aria-expanded={profileOpen} aria-controls="profile-preferences"
+                  onClick={() => setProfileOpen(open => !open)}><Icon name="edit" /></button>
+              </div>
+              <div className="profile" id="profile-preferences" hidden={!profileOpen}>
+                {demoProfile && <p className="muted">Includes simulated practice attempts for Bounce Keys calibration.</p>}
+                <p className="muted">{profile ? 'Recording saves practice summaries and physical key timing to your local profile. A copy of each new score also stays in this browser.' :
+                  'Guest practice can save scores in this browser. Enable a local profile for adaptive practice and personalized correction.'}</p>
+                {profile ? <>
+                  <label className="checkbox"><input type="checkbox" checked={recording}
+                    disabled={busy || (isPractice && started && !result)}
+                    onChange={event => setPracticeRecording(event.target.checked)} /> Record practice and save results</label>
+                  <button disabled={busy || (isPractice && started && !result)} onClick={() => void remove()}>Delete profile</button>
+                  <div className="actions">
+                    {!demoProfile && <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
+                      onClick={() => void enable(true)}>Load demo profile</button>}
+                    {demoProfile && localStorage.getItem(savedLocalProfileKey) &&
+                      <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
+                        onClick={() => void returnToLocalProfile()}>Return to local profile</button>}
+                  </div>
+                </> :
+                  <>
+                    <label className="checkbox"><input type="checkbox" checked={guestRecording}
+                      disabled={busy || (isPractice && started && !result)}
+                      onChange={event => {
+                        const enabled = event.target.checked;
+                        localStorage.setItem(guestRecordingKey, enabled ? 'on' : 'off');
+                        setGuestRecording(enabled);
+                      }} /> Save guest scores in this browser</label>
+                    <div className="actions">
+                      <button disabled={busy || (isPractice && started && !result)} onClick={() => void enable()}>Enable local profile</button>
+                      <button disabled={busy || (isPractice && started && !result) || (mode === 'editor' && Boolean(text))}
+                        onClick={() => void enable(true)}>Load demo profile</button>
+                    </div>
+                  </>}
+                {mode === 'progress' && readScores('').length > 0 && <button className="clear-scores" disabled={busy} onClick={() => {
+                  if (!window.confirm('Clear all guest scores saved in this browser?')) return;
+                  clearScores('');
+                  void loadProgress();
+                }}>Clear guest scores</button>}
+              </div>
+            </section>}
+          </div>
+          <footer className="settings-footer">
+            <button type="button" disabled={settingsLocked} onClick={() => void applyPreset('default')}>
+              <Icon name="reset" />Reset to default
+            </button>
+            <button type="button" className="help-button" aria-label="Help and shortcuts"
+              onClick={() => help.current?.showModal()}>?</button>
+          </footer>
+          <dialog ref={help} className="settings-help" aria-labelledby="settings-help-title">
+            <h2 id="settings-help-title">Help &amp; shortcuts</h2>
+            <dl>
+              <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Open Practice, Free Typing, or Progress when outside a text field.</dd></div>
+              <div><dt><kbd>Enter</kbd></dt><dd>Finish the current phrase, or skip before you start typing.</dd></div>
+              <div><dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Tab</kbd></dt><dd>Move through word suggestions and apply the selected word.</dd></div>
+            </dl>
+            <p>Relaxed turns on all three input aids. Customized restores your settings from before switching presets. Reset to default resets practice preferences and keeps your scores and calibration.</p>
+            <form method="dialog"><button>Close</button></form>
+          </dialog>
         </aside>}
       </div>
     </main>
