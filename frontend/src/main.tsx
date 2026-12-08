@@ -87,6 +87,7 @@ const savedLocalRecordingKey = 'adatype-before-demo-recording';
 const autocorrectKey = 'adatype-autocorrect';
 const guestRecordingKey = 'adatype-guest-scores';
 const guestBounceKey = 'adatype-guest-bounce';
+const phraseModeKey = 'adatype-phrase-mode';
 const starter: Exercise[] = [
   // Frozen Wordfreq prompts also recognized by the server for offline saves.
   { id: 100, text: 'because think from would very just up get the to', reason: 'General practice' },
@@ -126,11 +127,11 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [bounceSettings, setBounceSettings] = useState({ owner: '', data: initialBounce });
   const [filtered, setFiltered] = useState(0);
   const [avoid, setAvoid] = useState('');
-  const [phraseMode, setPhraseMode] = useState<PhraseMode>('adaptive');
+  const [phraseMode, setPhraseMode] = useState<PhraseMode>(() =>
+    !pilot && localStorage.getItem(phraseModeKey) === 'general' ? 'general' : 'adaptive');
   const [phraseNumber, setPhraseNumber] = useState(1);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [profileOpen, setProfileOpen] = useState(false);
-  const [contrast, setContrast] = useState(() => !pilot && localStorage.getItem('adatype-contrast') === 'on');
   const [preferencesPreset, setPreferencesPreset] = useState<{ owner: string; name: Preset }>();
   const customPreferences = useRef<{ owner: string; settings: Preferences } | undefined>(undefined);
   const sidebar = useRef<HTMLElement>(null);
@@ -187,6 +188,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   useEffect(() => {
     if (!pilot) localStorage.setItem(autocorrectKey, autocorrect ? 'on' : 'off');
   }, [autocorrect, pilot]);
+
+  useEffect(() => {
+    if (!pilot) localStorage.setItem(phraseModeKey, phraseMode);
+  }, [phraseMode, pilot]);
 
   useEffect(() => {
     if (!candidate) return;
@@ -315,7 +320,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     setAutocorrect(settings.autocorrect);
     setSuppress(settings.suppress);
     setAvoid(settings.avoid);
-    setPhraseMode(settings.phraseMode);
+    updatePhraseMode(settings.phraseMode, settings.avoid);
     setPreferencesPreset({ owner: profile, name });
   }
 
@@ -381,23 +386,31 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
     // Let an abandoned mount cancel before issuing a prompt.
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void next(profile, exercise.id, false);
+      if (!cancelled) void next({ advance: false });
     });
     return () => { cancelled = true; };
   }, [pilot, mode, profile]);
 
-  async function next(id = profile, skip = exercise.id, advance = true) {
+  function updatePhraseMode(selection: PhraseMode, exclusions = avoid) {
+    setPhraseMode(selection);
+    if (profile && selection !== phraseMode && mode === 'practice' && !started && !result && !current.current) {
+      void next({ selection, exclusions, advance: false });
+    }
+  }
+
+  async function next({ selection = phraseMode, exclusions = avoid, advance = true } = {}) {
+    const skip = exercise.id;
     const request = ++operation.current;
     setBusy(true);
     setStatus('');
     try {
-      const params = new URLSearchParams({ avoid, skip: String(skip) });
-      const available = starter.filter(item => ![...avoid].some(key => item.text.includes(key)));
+      const params = new URLSearchParams({ avoid: exclusions, skip: String(skip) });
+      const available = starter.filter(item => ![...exclusions].some(key => item.text.includes(key)));
       const guestExercise = available.find(item => item.id > skip) ?? available[0];
       let chosen: Exercise | undefined = guestExercise;
-      if (id && phraseMode === 'adaptive') {
+      if (profile && selection === 'adaptive') {
         try {
-          chosen = await api<Exercise>(`/${id}/exercise?${params}`, 'POST');
+          chosen = await api<Exercise>(`/${profile}/exercise?${params}`, 'POST');
         } catch (error) {
           if (!guestExercise || (error instanceof ApiError && error.status === 422)) throw error;
           chosen = { ...guestExercise, reason: 'Offline practice' };
@@ -408,8 +421,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       if (operation.current !== request) return;
       reset();
       setExercise(chosen);
-      if (advance) setPhraseNumber(number => number + 1);
-      requestAnimationFrame(() => field.current?.focus());
+      if (advance) {
+        setPhraseNumber(number => number + 1);
+        requestAnimationFrame(() => field.current?.focus());
+      }
     } catch (error) {
       if (operation.current === request) setStatus(error instanceof Error ? error.message : 'Could not load a prompt.');
     } finally {
@@ -988,7 +1003,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const isPractice = mode === 'practice';
   const liveWpm = !pasted && liveElapsed >= 1000 ? Math.round(text.trim().length * 12000 / liveElapsed) : null;
   return (
-    <main className={contrast ? 'high-contrast' : undefined}>
+    <main>
       <header className="masthead">
         <div className="brand"><span className="mark" aria-hidden="true">Aa</span><h1>AdaType</h1></div>
         {!pilot && <>
@@ -1005,11 +1020,6 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               onClick={() => openSettings(true)}><Icon name="profile" /></button>
             <button className="icon-button" aria-label="Quick settings" title="Quick settings"
               onClick={() => openSettings()}><Icon name="settings" /></button>
-            <button className="icon-button" aria-label="Higher contrast" aria-pressed={contrast} title="Toggle higher contrast"
-              onClick={() => {
-                localStorage.setItem('adatype-contrast', contrast ? 'off' : 'on');
-                setContrast(!contrast);
-              }}><Icon name="contrast" /></button>
           </div>
         </>}
       </header>
@@ -1193,23 +1203,32 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
             </section>}
             {settingsTab !== 'aids' && <section className="settings-card target-card">
               <h3>Phrase selection</h3>
-              <label htmlFor="phrase-mode">Next phrase mode</label>
-              <div className="phrase-select">
-                <Icon name="settings" />
-                <select id="phrase-mode" value={effectivePhraseMode} aria-describedby="phrase-mode-help"
-                  disabled={!profile || busy}
-                  onChange={event => {
-                    setPhraseMode(event.target.value === 'general' ? 'general' : 'adaptive');
-                    markCustomized();
-                  }}>
-                  <option value="adaptive">Adaptive practice</option>
-                  <option value="general">General practice</option>
-                </select>
-                <Icon name="chevron" />
-              </div>
-              <p className="settings-note" id="phrase-mode-help">{!profile ? 'Enable a local profile to use adaptive practice.'
-                : effectivePhraseMode === 'adaptive' ? 'Uses recorded typing patterns to choose what to practice.'
-                : 'Rotates through standard prompts.'}</p>
+              {profile ? <>
+                <label htmlFor="phrase-mode">Next phrase mode</label>
+                <div className="phrase-select">
+                  <Icon name="settings" />
+                  <select id="phrase-mode" value={effectivePhraseMode} aria-describedby="phrase-mode-help"
+                    aria-disabled={busy}
+                    onChange={event => {
+                      if (busy) return;
+                      updatePhraseMode(event.target.value === 'general' ? 'general' : 'adaptive');
+                      markCustomized();
+                    }}>
+                    <option value="adaptive">Adaptive practice</option>
+                    <option value="general">General practice</option>
+                  </select>
+                  <Icon name="chevron" />
+                </div>
+                <p className="settings-note" id="phrase-mode-help">{effectivePhraseMode === 'adaptive'
+                  ? 'Uses recorded typing patterns to choose what to practice.'
+                  : 'Rotates through standard prompts.'}</p>
+              </> : <>
+                <p className="current-phrase-mode"><Icon name="settings" /> General practice</p>
+                <p className="settings-note">
+                  Adaptive practice needs a{' '}
+                  <button className="settings-link" type="button" onClick={() => openSettings(true)}>local profile</button>.
+                </p>
+              </>}
               <LetterTokens value={avoid} onChange={letters => { setAvoid(letters); markCustomized(); }} />
             </section>}
             {settingsTab === 'general' && <section className="settings-card">

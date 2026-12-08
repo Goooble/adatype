@@ -138,21 +138,11 @@ button.icon-button {
   border: 1px solid transparent;
   background: transparent;
 }
-.utility-actions .icon-button:hover, .utility-actions .icon-button[aria-pressed="true"] {
+.utility-actions .icon-button:hover {
   border-color: var(--line);
   background: var(--paper);
   color: var(--rust);
 }
-.high-contrast {
-  --ink: #101713;
-  --muted: #393c33;
-  --line: #888276;
-  --control-line: #55584d;
-  --slate-text: #fffaf0;
-  --slate-muted: #f1e9da;
-  --slate-line: #a9b1a3;
-}
-
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 21rem); gap: 1.25rem; align-items: start; }
 .practice-column { display: grid; gap: 1.25rem; min-width: 0; }
 .panel {
@@ -235,7 +225,7 @@ button {
   cursor: pointer;
 }
 button:hover:not(:disabled) { background: #f2ece1; }
-button:disabled, button[aria-disabled="true"] { opacity: .65; cursor: default; }
+button:disabled, button[aria-disabled="true"], select[aria-disabled="true"] { opacity: .65; cursor: default; }
 button.primary { color: #fff; background: var(--rust); border-color: var(--rust); }
 button.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--rust-hover); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
@@ -317,7 +307,6 @@ button.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--
   padding: 0;
   background: var(--slate);
 }
-.high-contrast .settings-workspace { --card-edge: #a9b1a3; }
 .settings-heading { padding: 1.15rem 1rem .55rem; }
 .settings-workspace h2 { margin: 0; padding: 0; border: 0; }
 .preset-options { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: .35rem; }
@@ -444,6 +433,17 @@ button.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--
 .aid-description { grid-column: 1 / -1; margin: 0 0 .55rem 2.5rem; }
 .settings-note { margin-top: .3rem; }
 .target-card .settings-note + label { margin-top: .65rem; }
+.current-phrase-mode { display: flex; align-items: center; gap: .4rem; font-size: .87rem; }
+.settings button.settings-link {
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  color: var(--peach);
+  background: transparent;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
 .phrase-select { display: grid; align-items: center; position: relative; --icon-surface: var(--settings-control); }
 .phrase-select > .ui-icon { position: absolute; left: .55rem; pointer-events: none; }
 .phrase-select > .ui-icon:last-child { left: auto; right: .55rem; }

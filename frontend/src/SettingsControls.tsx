@@ -6,7 +6,6 @@ const glyphs = {
   progress: <path d="M5 19v-5m7 5V9m7 10V4" />,
   profile: <><circle cx="12" cy="7.5" r="3.3" /><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2" /></>,
   settings: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2.5" fill="var(--icon-surface, var(--paper))" /><circle cx="15" cy="17" r="2.5" fill="var(--icon-surface, var(--paper))" /></>,
-  contrast: <><circle cx="12" cy="12" r="8.5" /><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 1 0 17Z" /></>,
   edit: <><path d="m4 16-1 5 5-1L20.5 7.5a2.8 2.8 0 0 0-4-4L4 16Zm10.5-10.5 4 4" /></>,
   chevron: <path d="m6 9 6 6 6-6" />,
   reset: <path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6" />,
