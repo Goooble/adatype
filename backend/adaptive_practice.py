@@ -438,6 +438,39 @@ def exposure_share(target, words):
     return sum(word in matches for word in words) / len(words)
 
 
+def explain_target(prompt, evidence):
+    target = prompt["target"]
+    feature = target.split(":", 1)[0]
+    match_kind, focus = word_feature(target)
+    n, errors, contexts, samples = pool_evidence(evidence)
+    if feature in {"gap", "hold"}:
+        values = samples[target]
+        baseline = [value for key, group in samples.items() if key.startswith(feature + ":")
+                    for value in group]
+        observation = {"count": len(values), "median_ms": median(values), "typical_ms": median(baseline)}
+    else:
+        observation = {"count": contexts[focus] if feature == "insert" else n[target], "errors": errors[target]}
+
+    highlights = []
+    text = prompt["text"]
+    for start in range(len(text)):
+        if not text.startswith(focus, start) or (match_kind == "singleton" and not singleton(text, start)):
+            continue
+        end = start + len(focus)
+        if highlights and start < highlights[-1][1]:
+            highlights[-1][1] = end
+        else:
+            highlights.append([start, end])
+
+    words = prompt["practice_words"]
+    return {
+        "kind": "adaptive", "feature": feature, "focus": focus, "observation": observation,
+        "matching_words": round(exposure_share(target, words) * len(words)),
+        "practice_words": len(words), "highlights": highlights,
+        **({"extra_letter": target.split(":")[1]} if feature == "insert" else {}),
+    }
+
+
 def choose(history, model, avoid="", skipped=""):
     evidence = recent_evidence(history)
     weaknesses, pace = infer(evidence)
@@ -476,5 +509,9 @@ def choose(history, model, avoid="", skipped=""):
         if prompt is None:
             return None
         best = prompt | {"reason": "General practice" if evidence else "Calibration"}
+        kind = "constraints" if weaknesses else "general" if evidence else "calibration"
+        best["explanation"] = {"kind": kind}
+    else:
+        best["explanation"] = explain_target(best, evidence)
     best["estimated_seconds"] = round(pace * (len(best["text"]) - 1) / 1000, 1) if pace else None
     return best

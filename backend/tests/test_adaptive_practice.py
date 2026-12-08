@@ -180,6 +180,33 @@ class SelectionTests(unittest.TestCase):
         evidence["errors"].clear()
         self.assertEqual([item.target for item in infer([evidence])[0]], ["gap:ab"])
 
+    def test_explanations_match_selected_prompt_and_recorded_evidence(self):
+        timing = {"n": {}, "errors": {}, "contexts": {"th": 8, "he": 15},
+                  "samples": {"gap:th": [200] * 8, "gap:he": [100] * 15}, "version": 1}
+        history = [{"adaptive_evidence": timing}]
+        prompt = choose(history, new_model())
+        explanation = prompt["explanation"]
+        self.assertEqual((explanation["feature"], explanation["focus"]), ("gap", "th"))
+        self.assertEqual(explanation["observation"], {"count": 8, "median_ms": 200, "typical_ms": 100})
+        self.assertEqual(explanation["matching_words"], sum("th" in word for word in prompt["practice_words"]))
+        self.assertEqual(explanation["highlights"], [
+            [start, start + 2] for start in range(len(prompt["text"])) if prompt["text"].startswith("th", start)
+        ])
+        self.assertEqual(choose(history, new_model(), avoid="t")["explanation"]["kind"], "constraints")
+
+        repeats = {"n": {"repeat:l": 12}, "errors": {"repeat:l": 4},
+                   "contexts": {}, "samples": {}, "version": 1}
+        repeats["n"]["repeat:a"] = 30
+        prompt = choose([{"adaptive_evidence": repeats}], new_model())
+        explanation = prompt["explanation"]
+        self.assertEqual((explanation["feature"], explanation["focus"]), ("repeat", "l"))
+        self.assertEqual(explanation["observation"], {"count": 12, "errors": 4})
+        self.assertTrue(explanation["highlights"])
+        for start, end in explanation["highlights"]:
+            self.assertEqual(prompt["text"][start:end], "l")
+            self.assertNotEqual(prompt["text"][start - 1:start], "l")
+            self.assertNotEqual(prompt["text"][end:end + 1], "l")
+
     def test_word_assembly_and_cold_start(self):
         words, _ = vocabulary()
         self.assertEqual(len(words), VOCABULARY_SIZE)
@@ -199,6 +226,7 @@ class SelectionTests(unittest.TestCase):
         initial = choose([], new_model())
         following = choose([], new_model(), skipped=initial["text"])
         self.assertEqual(initial["reason"], "Calibration")
+        self.assertEqual(initial["explanation"], {"kind": "calibration"})
         self.assertFalse(set(initial["text"].split()) & set(following["text"].split()))
         self.assertIsNone(WordPool("abcdefghijklmnopqrstuvwxyz", ()).general())
         self.assertIsNone(WordPool("t", ()).targeted("gap:th", 50))

@@ -1,4 +1,20 @@
-export type Exercise = { id: number; text: string; reason: string; estimated_seconds?: number | null };
+export type AdaptivePromptExplanation = {
+  kind: 'adaptive';
+  feature: 'error' | 'gap' | 'hold' | 'repeat' | 'insert';
+  focus: string;
+  extra_letter?: string;
+  observation: { count: number; errors: number } | { count: number; median_ms: number; typical_ms: number };
+  matching_words: number;
+  practice_words: number;
+  highlights: [number, number][];
+};
+export type Exercise = {
+  id: number;
+  text: string;
+  reason: string;
+  estimated_seconds?: number | null;
+  explanation?: AdaptivePromptExplanation | { kind: 'calibration' | 'general' | 'constraints' };
+};
 export type Metrics = { cer: number; effective_wpm: number; manual_corrections: number };
 export type Completion = 'automatic' | 'manual';
 export type Progress = Metrics & {

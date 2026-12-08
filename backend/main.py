@@ -168,7 +168,7 @@ def exercise(profile: UUID, avoid: Annotated[str, StringConstraints(pattern=r"^[
         if prompt is None:
             raise HTTPException(422, "No practice prompt fits these key preferences")
         exercise_id = issue_exercise(connection, profile_id, prompt)
-    return {"id": exercise_id, **{key: prompt[key] for key in ("text", "reason", "estimated_seconds")}}
+    return {"id": exercise_id, **{key: prompt[key] for key in ("text", "reason", "estimated_seconds", "explanation")}}
 
 
 @app.get(PROFILE + "/bounce-keys/defaults")

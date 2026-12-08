@@ -9,6 +9,7 @@ import type { BounceProfile, BounceTrace, PhysicalEvent } from './bounce';
 import { clearScores, historyCsv, mergeHistory, readScores, rememberScore } from './history';
 import type { HistoryEntry } from './history';
 import { localMetrics } from './practice';
+import { PracticePrompt } from './PracticePrompt';
 import { pilotCode, pilotCsv, pilotPlan } from './pilot';
 import type { PilotOrder, PilotScore } from './pilot';
 import { readTypingArea, selectTypingArea, TypingArea, writeTypingArea } from './TypingArea';
@@ -1070,14 +1071,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
               })}
             </>
           ) : <>
-            {isPractice && <div className="prompt">
-              <div className="prompt-meta">
-                <p className="prompt-reason">{exercise.reason}</p>
-                {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
-              </div>
-              <p id="prompt-text">{exercise.text}</p>
-              {exercise.reason === 'Calibration' && <p className="muted">Type at your usual pace. Calibration gives you a baseline for speed and accuracy.</p>}
-            </div>}
+            {isPractice && <PracticePrompt exercise={exercise} pilot={Boolean(pilot)} />}
             {isPractice && started && !result && <p className="live-speed">
               <strong>{liveWpm === null ? '—' : liveWpm} WPM</strong>{' '}
               <span className="muted">{pasted ? 'Pasted attempt is unscored for speed' : 'Live speed before accuracy adjustment'}{paused ? ' · paused' : ''}</span>
