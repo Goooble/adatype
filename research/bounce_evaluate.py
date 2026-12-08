@@ -4,7 +4,7 @@ from collections import Counter
 from itertools import groupby
 import json
 
-from bounce import calibrate, config, new_state, observations, repeat_gaps
+from bounce import calibrate, calibrate_after_attempt, config, new_state, observations, repeat_gaps
 from motor_timing import OUTPUT
 
 
@@ -84,7 +84,7 @@ def report(counts, penalty):
     }
 
 
-def evaluate(path, sensitivity_ms, holdout):
+def evaluate(path, sensitivity_ms, holdout, *, calibration=calibrate):
     settings = config()
     default_ms, _, penalty, *_ = settings
     totals = {name: Counter() for name in ("disabled", "default", "personal_global", "per_key", "static_sensitivity")}
@@ -112,7 +112,7 @@ def evaluate(path, sensitivity_ms, holdout):
                     population["calibration_attempts"] += 1
                     population.update("label_" + row["label"] for row in labels)
                     attempts.append((index + 1, labels))
-                    calibrate(state, attempts, settings)
+                    calibration(state, attempts, settings)
                     continue
                 population["holdout_attempts"] += 1
                 population["holdout_attempts_with_bursts"] += any(prior in gaps for _, prior, _ in repeats)
@@ -123,7 +123,8 @@ def evaluate(path, sensitivity_ms, holdout):
                 ):
                     _, counts = replay(events, gaps, resolver)
                     totals[name].update(counts)
-            population["profiles_with_validation"] += bool(state["checks"])
+            coverage = "profiles_with_validation" if calibration is calibrate else "profiles_with_model_fit"
+            population[coverage] += bool(state["checks"])
             population["profiles_with_personal_global"] += state["personal_ms"] is not None
             population["profiles_with_per_key"] += bool(state["keys"])
     return {"coverage": population, "default_ms": default_ms, "static_sensitivity_ms": sensitivity_ms,
@@ -135,10 +136,14 @@ def main():
     parser.add_argument("--split", choices=("validation", "test"), default="test")
     parser.add_argument("--static-ms", type=int, default=50)
     parser.add_argument("--holdout-attempts", type=int, default=4)
+    parser.add_argument("--calibration", choices=("historical", "logistic"), default="historical")
     args = parser.parse_args()
     if not 0 <= args.static_ms <= 1000 or args.holdout_attempts < 1:
         parser.error("Static delay must be 0–1000 ms and holdout size must be positive")
-    print(json.dumps(evaluate(OUTPUT / (args.split + ".jsonl"), args.static_ms, args.holdout_attempts), indent=2))
+    calibration = calibrate if args.calibration == "historical" else calibrate_after_attempt
+    output = evaluate(OUTPUT / (args.split + ".jsonl"), args.static_ms, args.holdout_attempts,
+                      calibration=calibration)
+    print(json.dumps(output, indent=2))
 
 
 if __name__ == "__main__":

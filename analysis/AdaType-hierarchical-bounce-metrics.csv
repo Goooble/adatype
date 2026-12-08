@@ -1,0 +1,15 @@
+panel,policy,profiles,holdout_attempts,accidental_blocked,accidental_missed,intentional_blocked,intentional_kept,weighted_loss,weighted_loss_per_100
+v1_validation,fixed,150,600,32,0,88,694,264,32.432432
+v1_validation,logistic_key,150,600,24,8,76,706,236,28.992629
+v1_test,fixed,150,600,28,0,85,739,255,29.929577
+v1_test,logistic_key,150,600,22,6,70,754,216,25.352113
+bounce_fast,fixed,16,64,155,25,1,129,28,9.032258
+bounce_fast,logistic_key,16,64,163,17,1,129,20,6.451613
+bounce_overlap,fixed,16,64,0,180,1,129,183,59.032258
+bounce_overlap,logistic_key,16,64,8,172,5,125,187,60.322581
+bounce_slow,fixed,16,64,0,180,1,129,183,59.032258
+bounce_slow,logistic_key,16,64,1,179,3,127,188,60.645161
+key_invariant,fixed,16,64,0,180,1,129,183,59.032258
+key_invariant,logistic_key,16,64,8,172,5,125,187,60.322581
+enriched,fixed,16,64,5,1740,1,401,1743,81.183046
+enriched,logistic_key,16,64,143,1602,33,369,1701,79.226828
