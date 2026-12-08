@@ -17,17 +17,18 @@ function FocusEvidence({ explanation }: { explanation: AdaptivePromptExplanation
     insert: 'extra letters',
   };
   const timing = 'median_ms' in observation;
+  const demo = explanation.source === 'demo';
   return <div className="prompt-explanation">
     <div className="prompt-focus">
       <span className="prompt-focus-key">{target}</span>
-      <p>{messages[feature]}</p>
+      <p>{demo ? 'Selected from simulated typing in the demo profile.' : messages[feature]}</p>
     </div>
     <div className="prompt-evidence">
       {timing ? <>
         <div><strong>{Math.round(observation.median_ms)} ms</strong>
           <span>Median for {target} · {observation.count} samples</span></div>
         <div><strong>{Math.round(observation.typical_ms)} ms</strong>
-          <span>Your typical {feature === 'gap' ? 'transition' : 'key hold'}</span></div>
+          <span>{demo ? 'Demo median' : 'Your typical'} {feature === 'gap' ? 'transition' : 'key hold'}</span></div>
       </> : <div>
         <strong>{observation.errors} / {observation.count}</strong>
         <span>{feature === 'gap' || feature === 'hold' ? 'observations' : counts[feature]} / opportunities</span>
@@ -65,8 +66,8 @@ export function PracticePrompt({ exercise, pilot }: { exercise: Exercise; pilot:
             : undefined;
   return <div className="prompt">
     <div className="prompt-meta">
-      <p className="prompt-reason">{exercise.reason}</p>
-      {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at your recent pace</p>}
+      <p className="prompt-reason">{exercise.reason}{adaptive?.source === 'demo' && ' · Demo sample'}</p>
+      {exercise.estimated_seconds != null && <p className="muted">About {Math.max(1, Math.round(exercise.estimated_seconds))} seconds at {adaptive?.source === 'demo' ? 'the demo pace' : 'your recent pace'}</p>}
       {(adaptive || note) && <button type="button" className="prompt-explanation-toggle"
         aria-expanded={expanded} aria-controls={explanationId} onClick={() => setExpanded(open => !open)}>
         Why this prompt? <span aria-hidden="true">{expanded ? '−' : '+'}</span>

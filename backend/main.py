@@ -1,4 +1,5 @@
 from collections import Counter
+from functools import lru_cache
 import json
 from threading import Thread
 from time import time_ns
@@ -24,6 +25,7 @@ from typing_model import align, correction, metrics, research_artifacts, summari
 app = FastAPI(title="AdaType API")
 PROFILE = "/api/v1/profiles"
 Word = Annotated[str, StringConstraints(pattern=r"^[A-Za-z]{1,24}$")]
+DEMO_BOUNCE_PHRASE_ID = 8
 
 
 class Event(BaseModel):
@@ -164,7 +166,11 @@ def exercise(profile: UUID, avoid: Annotated[str, StringConstraints(pattern=r"^[
             PRACTICE_PHRASES[skip] if 0 <= skip < len(PRACTICE_PHRASES) else OFFLINE_PROMPTS.get(skip, "")
         )
         model = adaptive_model(connection, profile_id) or adaptive_practice.new_model()
-        prompt = adaptive_practice.choose(history(connection, profile_id), model, avoid, skipped_text)
+        rows = history(connection, profile_id)
+        demo = any(row.get("timing_method") == "simulated" for row in rows)
+        prompt = adaptive_practice.choose(
+            rows, model, avoid, skipped_text, demo_evidence=demo_adaptive_evidence() if demo else (),
+        )
         if prompt is None:
             raise HTTPException(422, "No practice prompt fits these key preferences")
         exercise_id = issue_exercise(connection, profile_id, prompt)
@@ -280,9 +286,23 @@ def store_attempt(connection, profile_id, attempt, *, simulated=False):
     return result
 
 
+@lru_cache(maxsize=1)
+def demo_adaptive_evidence():
+    # Replay the same samples already shown in demo history and Bounce Keys.
+    target = PRACTICE_PHRASES[DEMO_BOUNCE_PHRASE_ID]
+    evidence = []
+    for _, _, _, events in demo_bounce_attempts(target):
+        measured, _ = adaptive_practice.evidence_and_reward(
+            target, {"events": events, "truncated": False}, None, "automatic",
+        )
+        if measured is not None:
+            evidence.append(measured)
+    return tuple(evidence)
+
+
 def seed_demo_bounce(connection, profile_id):
     # This prompt contains intentional TT, LL and OO and isolated T, L and R.
-    phrase_id = 8
+    phrase_id = DEMO_BOUNCE_PHRASE_ID
     session = uuid4()
     for typed, duration, events, trace in demo_bounce_attempts(PRACTICE_PHRASES[phrase_id]):
         store_attempt(connection, profile_id, Attempt(

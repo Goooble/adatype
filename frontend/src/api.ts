@@ -1,5 +1,6 @@
 export type AdaptivePromptExplanation = {
   kind: 'adaptive';
+  source?: 'demo';
   feature: 'error' | 'gap' | 'hold' | 'repeat' | 'insert';
   focus: string;
   extra_letter?: string;

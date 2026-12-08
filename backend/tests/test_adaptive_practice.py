@@ -184,8 +184,11 @@ class SelectionTests(unittest.TestCase):
         timing = {"n": {}, "errors": {}, "contexts": {"th": 8, "he": 15},
                   "samples": {"gap:th": [200] * 8, "gap:he": [100] * 15}, "version": 1}
         history = [{"adaptive_evidence": timing}]
-        prompt = choose(history, new_model())
+        sample_prompt = choose([], new_model(), demo_evidence=[timing])
+        self.assertEqual(sample_prompt["explanation"]["source"], "demo")
+        prompt = choose(history, new_model(), demo_evidence=[timing])
         explanation = prompt["explanation"]
+        self.assertNotIn("source", explanation)
         self.assertEqual((explanation["feature"], explanation["focus"]), ("gap", "th"))
         self.assertEqual(explanation["observation"], {"count": 8, "median_ms": 200, "typical_ms": 100})
         self.assertEqual(explanation["matching_words"], sum("th" in word for word in prompt["practice_words"]))

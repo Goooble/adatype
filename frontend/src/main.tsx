@@ -130,8 +130,10 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   const [bounceSettings, setBounceSettings] = useState({ owner: '', data: initialBounce });
   const [filtered, setFiltered] = useState(0);
   const [avoid, setAvoid] = useState('');
-  const [phraseMode, setPhraseMode] = useState<PhraseMode>(() =>
+  const [localPhraseMode, setLocalPhraseMode] = useState<PhraseMode>(() =>
     !pilot && localStorage.getItem(phraseModeKey) === 'general' ? 'general' : 'adaptive');
+  const [demoPhraseMode, setDemoPhraseMode] = useState<PhraseMode>('adaptive');
+  const phraseMode = demoProfile ? demoPhraseMode : localPhraseMode;
   const [phraseNumber, setPhraseNumber] = useState(1);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [profileOpen, setProfileOpen] = useState(false);
@@ -193,8 +195,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   }, [autocorrect, pilot]);
 
   useEffect(() => {
-    if (!pilot) localStorage.setItem(phraseModeKey, phraseMode);
-  }, [phraseMode, pilot]);
+    if (!pilot) localStorage.setItem(phraseModeKey, localPhraseMode);
+  }, [localPhraseMode, pilot]);
 
   useEffect(() => {
     if (!candidate) return;
@@ -395,7 +397,8 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
   }, [pilot, mode, profile]);
 
   function updatePhraseMode(selection: PhraseMode, exclusions = avoid) {
-    setPhraseMode(selection);
+    if (demoProfile) setDemoPhraseMode(selection);
+    else setLocalPhraseMode(selection);
     if (profile && selection !== phraseMode && mode === 'practice' && !started && !result && !current.current) {
       void next({ selection, exclusions, advance: false });
     }
@@ -459,12 +462,13 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
       setProfile(id);
       setPracticeRecording(!demo || localStorage.getItem(demoRecordingKey) !== 'off', demo);
       if (demo) {
+        setDemoPhraseMode('adaptive');
         reset();
         setExercise(starter[0]);
       } else {
         cancelCorrections();
       }
-      setStatus(demo ? 'Demo profile loaded with simulated practice and Bounce Keys calibration.' : 'Local recording is enabled for practice.');
+      setStatus(demo ? 'Demo profile loaded with samples for adaptive practice and Bounce Keys.' : 'Local recording is enabled for practice.');
       if (mode === 'progress') await loadProgress(id);
     } catch {
       setStatus('Could not create a profile. You can still practice without recording.');
@@ -1241,7 +1245,7 @@ function App({ pilot }: { pilot?: { code: string; order: PilotOrder } }) {
                   onClick={() => setProfileOpen(open => !open)}><Icon name="edit" /></button>
               </div>
               <div className="profile" id="profile-preferences" hidden={!profileOpen}>
-                {demoProfile && <p className="muted">Includes simulated practice attempts for Bounce Keys calibration.</p>}
+                {demoProfile && <p className="muted">Includes simulated typing for adaptive practice and Bounce Keys calibration.</p>}
                 <p className="muted">{profile ? 'Recording saves practice summaries and physical key timing to your local profile. A copy of each new score also stays in this browser.' :
                   'Guest practice can save scores in this browser. Enable a local profile for adaptive practice and personalized correction.'}</p>
                 {profile ? <>

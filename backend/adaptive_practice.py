@@ -471,9 +471,17 @@ def explain_target(prompt, evidence):
     }
 
 
-def choose(history, model, avoid="", skipped=""):
+def choose(history, model, avoid="", skipped="", *, demo_evidence=()):
     evidence = recent_evidence(history)
     weaknesses, pace = infer(evidence)
+    live_pace = pace
+    uses_demo = False
+    if not weaknesses and demo_evidence and len(evidence) < HISTORY_LIMIT:
+        demo_weaknesses, demo_pace = infer(demo_evidence)
+        if demo_weaknesses:
+            evidence = demo_evidence
+            weaknesses, pace = demo_weaknesses, demo_pace
+            uses_demo = True
     recent = [row["issued"] for row in history if row.get("issued")][:RECENT_PROMPTS]
     pool = WordPool(avoid, skipped.split() + [word for prompt in recent for word in prompt["text"].split()])
     recent_words = [word for prompt in recent for word in prompt["practice_words"]]
@@ -505,6 +513,7 @@ def choose(history, model, avoid="", skipped=""):
             if best and not model["updates"]:
                 break
     if best is None:
+        pace = live_pace
         prompt = pool.general()
         if prompt is None:
             return None
@@ -513,5 +522,7 @@ def choose(history, model, avoid="", skipped=""):
         best["explanation"] = {"kind": kind}
     else:
         best["explanation"] = explain_target(best, evidence)
+        if uses_demo:
+            best["explanation"]["source"] = "demo"
     best["estimated_seconds"] = round(pace * (len(best["text"]) - 1) / 1000, 1) if pace else None
     return best
